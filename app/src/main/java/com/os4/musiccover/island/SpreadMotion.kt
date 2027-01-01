@@ -737,7 +737,7 @@ internal class SpreadMotion(
     private val spreadPile = Jelly(0.35f, 0.9f)
     /** The row the capsule becomes: never a rear card, whatever its morph is doing. */
     private var spreadFront: WeakReference<View>? = null
-    private var spreadShownStack: WeakReference<ViewGroup>? = null
+    private var spreadShownStack: WeakReference<View>? = null
     private var leadNumAlpha = 1f
     private var listGap = 0f
     private var listRowRadius = 0f
@@ -1037,6 +1037,114 @@ internal class SpreadMotion(
         if (s.phase == SPREAD_CLOSING && led) s.leadRow?.let(::keepLeadDrawn)
         spreadCardsTo(target, anchor, s.leadRow?.takeIf { led }, skip, if (opening) null else s.closeFrom,
             pill, opening, dt, p)
+    }
+
+    /** A rear card's window while it has one; else the row as drawn, rounded (the blur's clip). */
+    private val spreadOutlineProvider = object : android.view.ViewOutlineProvider() {
+        override fun getOutline(v: View, o: android.graphics.Outline) {
+            val win = spreadWindowOf[v]
+            if (win != null) {
+                o.setRoundRect(win[0].roundToInt(), win[1].roundToInt(), win[2].roundToInt(), win[3].roundToInt(), win[4])
+                return
+            }
+            o.setRoundRect(0, 0, v.width, rowHeight(v).roundToInt().coerceIn(1, maxOf(1, v.height)), spreadRadiusOf[v] ?: 0f)
+        }
+    }
+
+    /** Each row's drawn and list heights for this spread: read by reflection once, not a frame. */
+    private fun spreadHeightOf(row: View, intrinsic: Boolean): Float {
+        val hs = spreadHeights.getOrPut(row) {
+            floatArrayOf(rowHeight(row), runCatching { (Xp.callMethod(row, "getIntrinsicHeight") as Number).toFloat() }
+                .getOrNull()?.takeIf { it > 0f } ?: rowHeight(row))
+        }
+        return if (intrinsic) hs[1] else hs[0]
+    }
+
+    private fun clipSpreadRow(row: View) {
+        if (row in spreadClipOf) return
+        // Borrow the row's outline for the rounded card; its native material is re-applied at the
+        // hand-back so a pill style never sticks to a notification.
+        NativeNotificationMaterial.restore(row)
+        spreadClipOf[row] = row.outlineProvider to row.clipToOutline
+        spreadRadiusOf[row] = cardRadius(row)
+        row.outlineProvider = spreadOutlineProvider
+        row.clipToOutline = true
+    }
+
+    private fun restoreClip(row: View, saved: Pair<android.view.ViewOutlineProvider?, Boolean>) {
+        row.outlineProvider = saved.first
+        row.clipToOutline = saved.second
+    }
+
+    // One-pixel steps, shared across cards: four-pixel changes were visible on a slow pull.
+    private fun spreadBlurRadius(blurred: Float) =
+        kotlin.math.round(blurred * SPREAD_BLUR_PX * views.density() / COLOROS_DENSITY).coerceAtMost(views.dp(40f).toFloat())
+
+    private fun blurSpreadRow(row: View, blur: Float, clip: Boolean = true) {
+        if (spreadBlurOf[row] == blur) return
+        spreadBlurOf[row] = blur
+        if (!clip) Unit
+        else if (blur >= 0.5f) clipSpreadRow(row)
+        else if (row !in spreadWindowOf) spreadClipOf.remove(row)?.let { restoreClip(row, it) }
+        // Content-only: the vendor backdrop on the row stays in the window, never sent through
+        // an offscreen pass (which changes its colour and transparency).
+        val effect = if (blur < 0.5f) null else spreadEffects.getOrPut(blur.roundToInt()) {
+            android.graphics.RenderEffect.createBlurEffect(blur, blur, android.graphics.Shader.TileMode.DECAL)
+        }
+        for (saved in spreadContent[row].orEmpty()) saved.view.setRenderEffect(effect)
+    }
+
+    private fun scaleSpreadContent(row: View, scale: Float, height: Float, contentHeight: Float) {
+        val contents = spreadContent.getOrPut(row) {
+            val group = row as? ViewGroup
+            if (group == null) emptyList() else (0 until group.childCount).map(group::getChildAt)
+                .filter { child ->
+                    child is ViewGroup && !child.javaClass.name.let { name ->
+                        name.contains("Background") || name.contains("Blur") || name.contains("Shadow")
+                    }
+                }.map(::SpreadContent)
+        }
+        val top = ColorOsSpreadGeometry.contentTop(height, contentHeight, scale)
+        for (saved in contents) {
+            val child = saved.view
+            spreadContentMatrix.setScale(scale, scale, row.width / 2f - child.left, 0f)
+            spreadContentMatrix.postTranslate(0f, top - child.top * (1f - scale))
+            saved.matrix?.let { spreadContentMatrix.preConcat(it) }
+            if (child.animationMatrix != spreadContentMatrix) child.setAnimationMatrix(spreadContentMatrix)
+        }
+    }
+
+    /**
+     * The list open: the rear cards finish on their springs, onto the stack's own places, and
+     * are given back once there. True on the frame they are (Enhanced's settleRearCards).
+     */
+    private fun settleRearCards(s: Spread): Boolean {
+        if (spreadRear.isEmpty()) return false
+        val now = android.os.SystemClock.uptimeMillis()
+        val dt = if (spreadLast == 0L || now - spreadLast > 100) 1f / 120f else (now - spreadLast) / 1000f
+        spreadLast = now
+        val home = s.home ?: views.player?.restBoxOnScreen() ?: return false
+        val grown = spreadRear.entries.all { (row, card) ->
+            row.visibility != View.VISIBLE || row.transitionAlpha < 0.01f ||
+                card.revealedSize >= SPREAD_HANDOFF_FROM
+        }
+        spreadReal.target = s.rearHandoff.target(piled = false, grown = grown)
+        spreadPile.target = 0f
+        val skip = HashSet<View>()
+        val front = spreadFront?.get()?.takeIf { it.isAttachedToWindow }
+        front?.let { skip += it }
+        val anchor = front?.let { row ->
+            val xy = IntArray(2)
+            (row.parent as? View)?.getLocationOnScreen(xy)
+            val r = android.graphics.RectF(0f, 0f, row.width.toFloat(), rowHeight(row))
+            row.matrix.mapRect(r)
+            CoverMorphMotion.Box(xy[0] + row.left + r.left, xy[1] + row.top + r.top, r.width(), r.height())
+        } ?: home
+        val rest = s.rearHandoff.canReturnToNative(
+            cardsRest = spreadCardsTo(1f, anchor, front, skip, null, home, true, dt),
+            mix = spreadReal.value, piled = false, busy = NumState.busy())
+        if (rest) settleColorOsSpread(opened = true)
+        return rest
     }
 
     /**
