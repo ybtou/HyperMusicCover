@@ -343,7 +343,6 @@ internal object LockIslands {
 
     /** Persisted by MiniPlayerConfig; the probe may override it until settings are reread. */
     @Volatile private var normalsInStack = true
-    @Volatile private var config = JSONObject()
 
     @JvmStatic fun setNormalsInStack(on: Boolean) {
         if (normalsInStack == on) return
