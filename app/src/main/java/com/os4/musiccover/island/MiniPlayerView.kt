@@ -941,6 +941,7 @@ internal class MiniPlayerView(context: Context) : FrameLayout(context) {
         content.scaleY = 1f
         clearAppearStagger()
         setContentAlpha(1f)
+        contentBlur = 0f
         setMorphContentBlur(0f)
         artworkMorphRadius = Float.NaN
         slot.invalidateOutline()
