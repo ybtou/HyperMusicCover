@@ -125,6 +125,15 @@ internal fun MiniPlayerPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) 
                                 onSelectedIndexChange = { push(MiniPlayerConfig.STYLE, it) },
                             )
                         }
+                        if (MiniPlayerConfig.colorOs(config)) {
+                            SwitchPreference(
+                                title = stringResource(R.string.mini_coloros_full_size),
+                                summary = stringResource(R.string.mini_coloros_full_size_summary),
+                                checked = config.optBoolean(MiniPlayerConfig.COLOROS_FULL_SIZE),
+                                enabled = ready,
+                                onCheckedChange = { push(MiniPlayerConfig.COLOROS_FULL_SIZE, it) },
+                            )
+                        }
                         // The height slider sizes the island and the shortcut discs together. The
                         // pill's width and artwork radius remain fixed.
                         ValueSlider(

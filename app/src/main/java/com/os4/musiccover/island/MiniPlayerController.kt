@@ -140,6 +140,7 @@ internal class MiniPlayerController(
         }
         shortcutDiscs.updateDiscs()
         binding.lottiesFollowSight()
+        updateFootBlur()
         colorOsFollowHints()
         true
     } finally { android.os.Trace.endSection() } }
@@ -280,6 +281,7 @@ internal class MiniPlayerController(
             matrix.reset()
         }
         fade = shortcutDiscs.unheldInDoze(fade)
+        followFade = fade
         placeSmallIsland(matrix, fade)
         // Into the pill's own frame: conjugated by its slot in the host.
         matrix.preTranslate(view.left.toFloat(), view.top.toFloat())
@@ -337,6 +339,8 @@ internal class MiniPlayerController(
     var followBranch = "-"
     var followRowFade = 1f
     private var followPillFade = 1f
+    /** The row's own fade, whatever holds the pill out of sight (foot blur follows it). */
+    private var followFade = 1f
 
     override val hostInverse = Matrix()
     override val scratch = Matrix()
@@ -405,8 +409,9 @@ internal class MiniPlayerController(
     /** ColorOS's capsule: the row has one island and the neighbours as brackets. */
     private fun colorOs(): Boolean = MiniPlayerConfig.colorOs(config)
 
-    /** ColorOS's row runs at 0.8x: the capsule and the two shortcut buttons. */
-    private fun rowStyleScale(): Float = if (colorOs()) 0.8f else 1f
+    /** ColorOS's row runs at 0.8x unless the full-size capsule is chosen: capsule and shortcuts. */
+    private fun rowStyleScale(): Float =
+        if (colorOs() && !MiniPlayerConfig.fullSizeButtons(config)) 0.8f else 1f
 
     /**
      * The pill's own face: ColorOS shrinks the pill's content and fits the picture at its own
@@ -414,7 +419,7 @@ internal class MiniPlayerController(
      */
     private fun stylePillFace(view: MiniPlayerView) {
         val c = colorOs()
-        view.setCompactScale(if (c) COLOROS_CONTENT_SCALE else 1f)
+        view.setCompactScale(rowStyleScale())
         view.setFitArtwork(c)
     }
 
@@ -1420,6 +1425,34 @@ internal class MiniPlayerController(
             if (stackedStyle()) MiniPlayerGeometry.STACK_BACK_ALPHA else 1f
     }
 
+    // ---- ColorOS capsule: the wallpaper blur toward the screen's foot
+
+    private var footBlur: ColorOsFootBlur? = null
+
+    /**
+     * ColorOS 17 blurs the wallpaper toward the screen's foot while the capsule rests there and
+     * lets it clear as the cards come out of it. Behind everything in the window: only the
+     * wallpaper is under it. Not in the full-screen cover, where the cover is the wallpaper.
+     */
+    private fun updateFootBlur() {
+        val locked = colorOs() && player?.visibility == View.VISIBLE && !MiniPlayerScene.aodActive &&
+            !MiniPlayerScene.keyguardGoingAway && Main.keyguardLocked()
+        val onLock = locked && !Main.sCoverMode &&
+            config.optBoolean(MiniPlayerConfig.COLOROS_FOOT_BLUR, true)
+        if (!onLock && footBlur == null) return
+        val view = footBlur ?: ColorOsFootBlur(context).also {
+            footBlur = it
+            host.addView(it, 0, ViewGroup.LayoutParams(-1, it.footHeight))
+            Gen.ownView(host, it)
+        }
+        val s = spreadMotion.spread
+        val m = groupMotion.pillMorph()
+        val out = s?.phase == SPREAD_OPENING || s?.phase == SPREAD_OPEN || m?.toNative == true
+        view.place(host.height)
+        view.show(onLock && !out, animate = locked)
+        view.follow(if (s != null || m != null) 1f else followFade)
+    }
+
     // ---- ColorOS capsule: the brackets beside it, one island at a time
 
     /** The glass drawing the capsule's brackets (and, later, the liquid switch). */
@@ -2316,6 +2349,8 @@ internal class MiniPlayerController(
         runCatching { endGoo() }
         mergeGlass?.let { runCatching { host.removeView(it) } }
         mergeGlass = null
+        footBlur?.let { runCatching { host.removeView(it) }; runCatching { Gen.unownView(it) } }
+        footBlur = null
         colorOsGlass?.let { runCatching { host.removeView(it) } }
         colorOsGlass = null
         spareViews.forEach { runCatching { host.removeView(it) } }
@@ -3354,11 +3389,17 @@ internal class MiniPlayerController(
         }
         // Clear of the discs, a circle as tall as the pill on each button. Laid out rather than
         // shown: the buttons are put away in the doze, and the pill must not widen for it.
+        // ColorOS's capsule takes the room its smaller shortcuts give up and keeps room either
+        // side for its brackets; full size uses the full shortcut diameter.
+        val shortcutD = shortcutDiscs.discDiameter().toFloat()
+        val gapRoom = dp(MiniPlayerGeometry.DISC_GAP_DP +
+            if (colorOs()) COLOROS_BRACKET_ROOM_DP else 0f).toFloat()
         val width = MiniPlayerGeometry.clearOfDiscsPx(
-            MiniPlayerGeometry.widthPx(min(requestedWidth, (host.width * .64f).toInt()),
+            MiniPlayerGeometry.widthPx(min(maxOf(requestedWidth, if (colorOs()) host.width else 0),
+                (host.width * if (colorOs()) .72f else .64f).toInt()),
                 host.width, centerX, dp(12f)),
-            centerX, l?.get(0), r?.get(0), height.toFloat(),
-            dp(MiniPlayerGeometry.DISC_GAP_DP).toFloat(), dp(MiniPlayerGeometry.MIN_PILL_DP))
+            centerX, l?.get(0), r?.get(0), shortcutD,
+            gapRoom, dp(MiniPlayerGeometry.MIN_PILL_DP))
         // With a small island the pill makes room for it, the two centred as one group - and
         // the group kept clear of both discs: the camera's touch area is wider than its disc,
         // and a group reaching into it lost the small island's taps to the camera.
@@ -3635,8 +3676,8 @@ internal class MiniPlayerController(
 /** The music's place in the row of islands, beside the notifications' keys. */
 internal const val MUSIC_ISLAND = "\u0000music"
 
-/** ColorOS's capsule content scale: smaller lines and buttons inside the same capsule. */
-private const val COLOROS_CONTENT_SCALE = 0.8f
+/** Room between ColorOS's capsule and its shortcuts, for the brackets, on top of the gap. */
+private const val COLOROS_BRACKET_ROOM_DP = 10f
 
 /** ColorOS's switch: the waist, the flow and the fold on one spring, without a bounce. */
 private const val GOO_RESPONSE = 0.42f

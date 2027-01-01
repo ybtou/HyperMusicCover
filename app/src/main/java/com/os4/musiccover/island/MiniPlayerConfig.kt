@@ -39,6 +39,15 @@ object MiniPlayerConfig {
     const val STYLE_HYPEROS = 0
     const val STYLE_COLOROS = 1
     const val STYLE_HARMONY = 2
+
+    /**
+     * ColorOS's capsule at its full size: the capsule and the two shortcut buttons back at
+     * 100% (the default ColorOS row runs them at 80%).
+     */
+    const val COLOROS_FULL_SIZE = "colorOsFullSize"
+
+    /** ColorOS's wallpaper blur toward the screen's foot, under the capsule (default on). */
+    const val COLOROS_FOOT_BLUR = "colorOsFootBlur"
     const val MIN_HEIGHT_DP = 48f
     const val MAX_HEIGHT_DP = 72f
     const val DEFAULT_HEIGHT_DP = 54f
@@ -58,7 +67,7 @@ object MiniPlayerConfig {
     const val FOD_LIFT = "fodLift"
 
     private val switches = setOf(ENABLED, ADAPTIVE_WIDTH, NAV_KEEP_ON, FOD_LIFT,
-        NORMALS_IN_STACK, STATUS_AT_DATE)
+        NORMALS_IN_STACK, STATUS_AT_DATE, COLOROS_FULL_SIZE, COLOROS_FOOT_BLUR)
 
     private val defaults = linkedMapOf<String, Any>(
         ENABLED to false,
@@ -73,6 +82,8 @@ object MiniPlayerConfig {
         NORMALS_IN_STACK to true,
         STYLE to STYLE_ROW,
         PILL_STYLE to STYLE_HYPEROS,
+        COLOROS_FULL_SIZE to false,
+        COLOROS_FOOT_BLUR to true,
         NAV_KEEP_ON to false,
         STATUS_AT_DATE to true,
         FOD_LIFT to true,
@@ -145,6 +156,9 @@ object MiniPlayerConfig {
 
     @JvmStatic fun colorOs(config: JSONObject): Boolean =
         config.optInt(PILL_STYLE, STYLE_HYPEROS) == STYLE_COLOROS
+
+    @JvmStatic fun fullSizeButtons(config: JSONObject): Boolean =
+        colorOs(config) && config.optBoolean(COLOROS_FULL_SIZE)
 
     /** The pill's morph choreography for the saved config, read at the point a morph is made. */
     internal fun pillMorphStyle(context: android.content.Context): PillMorphStyle {

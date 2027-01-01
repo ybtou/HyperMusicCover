@@ -60,10 +60,11 @@ internal class ShortcutDiscs(
 
     fun button(side: Int) = if (side == 0) views.left else views.right
 
-    /** A disc is a circle as tall as the pill; ColorOS's row runs 0.8x. */
+    /** A disc is a circle as tall as the pill; ColorOS's row runs 0.8x unless full size. */
     fun discDiameter(): Int {
         val base = views.dp(MiniPlayerConfig.visibleHeightDp(rowState.config.toString()))
-        val scale = if (MiniPlayerConfig.colorOs(rowState.config)) 0.8f else 1f
+        val scale = if (MiniPlayerConfig.colorOs(rowState.config) &&
+            !MiniPlayerConfig.fullSizeButtons(rowState.config)) 0.8f else 1f
         return (base * scale).roundToInt().coerceAtLeast(1)
     }
 

@@ -280,6 +280,8 @@
     <string name="mini_pill_style">Island style</string>
     <string name="mini_pill_style_hyperos">HyperOS super island</string>
     <string name="mini_pill_style_coloros">ColorOS capsule</string>
+    <string name="mini_coloros_full_size">Full-size capsule</string>
+    <string name="mini_coloros_full_size_summary">Capsule back to 100% original size, with the shortcut buttons scaled up too</string>
     <string name="mini_style_stack">Stacked</string>
     <string name="mini_group_by_app">Group ordinary notifications by app</string>
     <string name="mini_group_by_app_summary">In stacked layout, ordinary notifications from the same app share one layer. Tap to expand that app’s notifications</string>
