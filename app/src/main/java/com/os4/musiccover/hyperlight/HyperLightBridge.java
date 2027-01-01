@@ -7,24 +7,24 @@ import com.os4.musiccover.BuildConfig;
 import com.os4.musiccover.Settings;
 import com.os4.musiccover.Xp;
 
-import java.lang.reflect.Method;
-
 /**
  * The module's link to HyperLight's SFG API (soft glass, read-only ContentProvider v1).
  *
- * <p>HyperLight publishes its current soft-glass preset through a ContentProvider that runs in
+ * <p>HyperLight publishes its current soft-glass state through a ContentProvider that runs in
  * its own {@code :api} process and reads an atomic snapshot file. The reference client keeps an
- * in-memory snapshot refreshed by a ContentObserver, so everything here after {@link #start} is
- * plain memory: no IPC on a drawing path, and nothing at all when HyperLight is not installed.
+ * in-memory snapshot refreshed by a ContentObserver; everything here after {@link #start} is
+ * plain memory, with no IPC on a drawing path and nothing at all when HyperLight is not
+ * installed.
  *
- * <p>Only the music pill (MiniPlayerRuntime.material) is handed HyperLight's parameters. Those
- * views are ones this module dresses itself; marking them external-managed is what tells
- * HyperLight to leave them alone, so the preset is applied once here instead of being rewritten
- * twice. The clock's glass is deliberately not touched: ClockGlass keeps handing the OEM's own
+ * <p>When the user's {@link Settings#HYPERLIGHT} switch is on and HyperLight's own soft glass is
+ * enabled, this module hands its glass views over to HyperLight: it does NOT push a 42-slot
+ * array or mark the views external-managed (that tag would tell HyperLight to stay away). The
+ * module only provides the views and their outlines and replays the OEM material calls so
+ * HyperLight's own hooks are the single writer of glass parameters. That avoids two glass
+ * recipes stacked on the same view, which showed up as a dark-to-bright jump on AOD wake.
+ *
+ * <p>The clock's glass is deliberately not touched: ClockGlass keeps handing the OEM's own
  * glassData back for the clock glyphs, which is a separate fix.
- *
- * <p>Both switches are needed: the user's {@link Settings#HYPERLIGHT} (off by default, like every
- * new feature) and HyperLight's own {@code soft_glass_enabled}.
  */
 public final class HyperLightBridge {
 
@@ -33,15 +33,13 @@ public final class HyperLightBridge {
     private static volatile HyperLightSoftGlassClient sClient;
     private static volatile Runnable sReapply;
     private static boolean sStarted;
-    private static volatile Method sSetMiGlass;
-    private static volatile boolean sMethodAsked;
 
     private HyperLightBridge() {
     }
 
     /**
      * Starts the read-only client once, from boot, with the module's identity so the user can see
-     * who is consuming the API in HyperLight's SFG API page. A missing HyperLight costs nothing:
+     * who is reading the API in HyperLight's SFG API page. A missing HyperLight costs nothing:
      * the call returns null and the snapshot stays unavailable, and a failed start is retried on
      * the next call rather than latching off for the life of the process.
      */
@@ -110,7 +108,10 @@ public final class HyperLightBridge {
         }
     }
 
-    /** Whether the pill should now wear HyperLight's preset. */
+    /**
+     * Whether HyperLight's own hooks should be the sole writer of the module's glass views.
+     * Both this module's switch and HyperLight's soft-glass master switch must be on.
+     */
     public static boolean active() {
         HyperLightSoftGlassClient client = sClient;
         if (client == null || !Settings.HYPERLIGHT.on()) return false;
@@ -119,70 +120,11 @@ public final class HyperLightBridge {
     }
 
     /**
-     * The 42-slot array for the lock screen, notification tint. {@code null} when the client
-     * never started; the caller checks {@link #active()} first, so a stale snapshot is never
-     * applied.
-     *
-     * <p>{@code isLightBackground} is passed false: the LOCKSCREEN scene does not use the
-     * light-wallpaper darkening, and reading HyperOS's private isLightWallPaper field just for
-     * that would put an unrelated symbol on the material path (they rename those fields).
+     * Makes sure the view is not marked external-managed: our own client never sets that tag,
+     * but an older generation of this module may have left it on a view that survived a hot
+     * reload. HyperLight's hooks read the tag and stay away when it is Boolean.TRUE.
      */
-    public static float[] tuned() {
-        HyperLightSoftGlassClient client = sClient;
-        if (client == null) return null;
-        float[] out = new float[HyperLightSoftGlassClient.GLASS_PARAMS_SIZE];
-        client.tuneInto(null, out, HyperLightSoftGlassClient.Scene.LOCKSCREEN,
-                HyperLightSoftGlassClient.Tint.NOTIFICATION, 0f, false, true);
-        return out;
-    }
-
-    /**
-     * Pushes the tuned array onto {@code view} while marking it external-managed. False when the
-     * link is off (nothing is touched) or the framework method is not on this build.
-     */
-    public static boolean applyGlass(View view, float[] params) {
-        if (view == null || params == null || !active()) return false;
-        // Resolve the method first: marking the view external-managed without being able to
-        // push the array would take it out of HyperLight's hands for nothing.
-        Method m = setMiGlass();
-        if (m == null) return false;
-        HyperLightSoftGlassClient.markExternalManaged(view);
-        try {
-            m.invoke(view, (Object) params);
-            return true;
-        } catch (Throwable t) {
-            Xp.w(TAG + "setMiGlass on pill failed: " + t);
-            return false;
-        }
-    }
-
-    /** Same as {@link #applyGlass(View, float[])} with the current snapshot's tuned array. */
-    public static boolean applyGlass(View view) {
-        return applyGlass(view, tuned());
-    }
-
-    /** The glass blur radii through HyperLight's percentage, unchanged while the link is off. */
-    public static int[] tuneGlassBlur(int small, int big) {
-        HyperLightSoftGlassClient client = sClient;
-        if (client == null || !active()) return new int[]{small, big};
-        return client.tuneGlassBlurRadius(small, big);
-    }
-
-    /** Hands the view back to HyperLight: it may rewrite the view again from its own hooks. */
     public static void clearManaged(View view) {
         if (view != null) view.setTag(HyperLightSoftGlassClient.VIEW_TAG_EXTERNAL_MANAGED, null);
-    }
-
-    private static Method setMiGlass() {
-        Method m = sSetMiGlass;
-        if (m != null || sMethodAsked) return m;
-        sMethodAsked = true;
-        try {
-            m = View.class.getMethod("setMiGlass", float[].class);
-            sSetMiGlass = m;
-        } catch (Throwable t) {
-            Xp.w(TAG + "View.setMiGlass not found: " + t);
-        }
-        return m;
     }
 }
