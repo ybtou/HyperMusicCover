@@ -30,6 +30,18 @@ internal class SpreadMotion(
     private val noteMorphRef: () -> NoteMorphMotion,
 ) {
     private val noteMorphMotion get() = noteMorphRef()
+    /** ColorOS 17's capsule-to-stack progress response for short lists. */
+    private fun colorOsSpreadProgress(p: Float, count: Int): Float {
+        val t = p.coerceIn(0f, 1f)
+        val start = if (count in 1..3) 0f else 0.05f
+        val end = if (count in 1..3) 0.85f else 0.9f
+        val x = ((t - start) / (end - start)).coerceIn(0f, 1f)
+        return x * x * (3f - 2f * x)
+    }
+
+    /** ColorOS blurs the content going out, never the glass (ColorOsNotificationMotion.CONTENT_BLUR_DP). */
+    private fun colorOsBlurPx(): Float =
+        views.context.resources.displayMetrics.density * ColorOsNotificationMotion.CONTENT_BLUR_DP
 
     // ------------------------------------------------------------ the whole row out as the stack's list
 
@@ -207,9 +219,12 @@ internal class SpreadMotion(
         rowState.morph != null || motions.exchanging || motions.noteMorphing || motions.grouping ||
         motions.flying
 
+    /** ColorOS's capsule opens its notification list the same way as the stacked row. */
+    private fun colorOs(): Boolean = MiniPlayerConfig.colorOs(rowState.config)
+
     /** Even a lone stacked card uses the list whose downward pull returns it to its island. */
     fun beginStackSpread(startY: Float): Boolean {
-        if (!views.stackedStyle() || rowState.islandKeys.isEmpty() || busyForStackSpread() ||
+        if (!views.stackedStyle() && !colorOs() || rowState.islandKeys.isEmpty() || busyForStackSpread() ||
             views.player?.visibility != View.VISIBLE) return false
         // The music alone, and no notification in the stack either: there is no list to spread
         // out to. The stack read its fold again a moment after the lift, the spread folded with
@@ -529,11 +544,19 @@ internal class SpreadMotion(
             } else p
             val m = item.morph
             if (m != null) {
-                m.led(itemProgress)
-                if (s.stacked && item.standIn) item.view?.alpha = when (item.seat) {
+                val drawnProgress = if (colorOs()) colorOsSpreadProgress(itemProgress, s.items.size)
+                    else itemProgress
+                m.led(drawnProgress)
+                // ColorOS 17 blurs a card's content, never its glass, and takes the blur off
+                // evenly with the card's own travel.
+                if (colorOs()) item.view?.setContentBlur(
+                    ColorOsNotificationMotion.blurRemaining(drawnProgress) * colorOsBlurPx())
+                if (colorOs()) item.view?.setContentAlpha(
+                    ColorOsNotificationMotion.foldContentAlpha(drawnProgress))
+                if (colorOs() && item.standIn) item.view?.alpha = when (item.seat) {
                     SEAT_SMALL -> MiniPlayerGeometry.STACK_BACK_ALPHA +
                         (1f - MiniPlayerGeometry.STACK_BACK_ALPHA) * itemProgress
-                    SEAT_HIDDEN -> itemProgress
+                    SEAT_HIDDEN -> ColorOsNotificationMotion.rearAlpha(itemProgress)
                     else -> 1f
                 }
                 continue

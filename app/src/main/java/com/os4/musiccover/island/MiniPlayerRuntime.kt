@@ -111,9 +111,13 @@ object MiniPlayerRuntime {
 
     private fun syncNotificationGrouping(context: Context) {
         val config = JSONObject(configJson(context))
-        LockIslands.setNormalsInStack(config.optBoolean(MiniPlayerConfig.NORMALS_IN_STACK, true))
+        // ColorOS's capsule shows every notification as its own island, the same as the media
+        // island: no native count fold that could fail to collapse.
+        val colorOs = MiniPlayerConfig.colorOs(config)
+        val normalsInStack = !colorOs && config.optBoolean(MiniPlayerConfig.NORMALS_IN_STACK, true)
+        LockIslands.setNormalsInStack(normalsInStack)
         LockIslands.setGroupByApp(config.optBoolean(MiniPlayerConfig.ENABLED) &&
-            !config.optBoolean(MiniPlayerConfig.NORMALS_IN_STACK, true) &&
+            !normalsInStack &&
             config.optInt(MiniPlayerConfig.STYLE) == MiniPlayerConfig.STYLE_STACK &&
             config.optBoolean(MiniPlayerConfig.GROUP_NOTIFICATIONS_BY_APP))
     }
