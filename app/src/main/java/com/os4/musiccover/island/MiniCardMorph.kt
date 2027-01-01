@@ -832,6 +832,7 @@ internal class MiniCardMorph(
 
     /** The pill given back to itself: its pieces in their places, no blur, out of the morph. */
     private fun restoreMini() {
+        mini.setContentAlpha(1f)
         mini.setMorphContentBlur(0f)
         pieces.forEach { piece ->
             val v = piece.view

@@ -548,17 +548,11 @@ internal class SpreadMotion(
                     else itemProgress
                 m.led(drawnProgress)
                 // ColorOS 17 blurs a card's content, never its glass, and takes the blur off
-                // evenly with the card's own travel.
+                // evenly with the card's own travel. The content's alpha is owned by the morph
+                // (and restored by it): driving it from the rear-card curve here hid the island's
+                // words and artwork whenever the spread reached the capsule end.
                 if (colorOs()) item.view?.setContentBlur(
                     ColorOsNotificationMotion.blurRemaining(drawnProgress) * colorOsBlurPx())
-                if (colorOs()) item.view?.setContentAlpha(
-                    ColorOsNotificationMotion.foldContentAlpha(drawnProgress))
-                if (colorOs() && item.standIn) item.view?.alpha = when (item.seat) {
-                    SEAT_SMALL -> MiniPlayerGeometry.STACK_BACK_ALPHA +
-                        (1f - MiniPlayerGeometry.STACK_BACK_ALPHA) * itemProgress
-                    SEAT_HIDDEN -> ColorOsNotificationMotion.rearAlpha(itemProgress)
-                    else -> 1f
-                }
                 continue
             }
             // Out as its card from before: whole while the list opens, fading only as it folds.
