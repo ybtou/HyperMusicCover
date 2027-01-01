@@ -491,6 +491,12 @@ internal class SwapMotion(
         return small ?: pill ?: views.lockScreenLayerIndex()
     }
 
+    /** ColorOS's goo switch: a stand-in for the island leaving the capsule. */
+    internal fun startGhostForGoo(key: String, from: CoverMorphMotion.Box): Boolean = startGhost(key, from)
+
+    /** ColorOS's goo switch: put the stand-ins away. */
+    internal fun endGhostsForGoo() = endGhosts()
+
     private fun startGhost(key: String, from: CoverMorphMotion.Box): Boolean {
         val view = ghostPill ?: MiniPlayerView(views.context).also {
             ghostPill = it

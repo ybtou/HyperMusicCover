@@ -541,6 +541,11 @@ internal class MiniPlayerController(
 
     /** The next island (a swipe to the left) or the one before it takes the pill. */
     fun switchIsland(next: Boolean, flingPx: Float = 0f) {
+        // ColorOS's capsule: the spring-driven liquid switch (goo switch) instead of the swap.
+        if (colorOs() && islandKeys.size >= 2) {
+            switchGoo(next)
+            return
+        }
         // One island out as its card or not, a swipe switches the row's own islands: the card
         // stays as it is (2026-09-25).
         val keys = islandKeys
@@ -1436,6 +1441,8 @@ internal class MiniPlayerController(
      * and fade back in once the capsule has settled.
      */
     private fun colorOsFollowHints() {
+        // The liquid switch draws its own glass (gooDraw); the hints stay out of its way.
+        if (gooActive) return
         val view = player
         val basic = view != null && MiniPlayerConfig.colorOs(config) && islandKeys.size >= 2 &&
             view.visibility == View.VISIBLE
@@ -1535,6 +1542,379 @@ internal class MiniPlayerController(
         }
     }
 
+    // ---- ColorOS capsule: the liquid switch between islands
+
+    /** One switch's islands and frames, from when the drag goes past the pull. */
+    private class GooSwitch(val next: Boolean, val oldKey: String, val rest: CoverMorphMotion.Box)
+
+    private var goo: GooSwitch? = null
+    private val gooP = Jelly(GOO_RESPONSE, GOO_DAMPING)
+    private var gooActive = false
+    private var gooHeld = false
+    private var gooNext = true
+    private var gooRest: CoverMorphMotion.Box? = null
+    private var gooBase = 0f
+    private var gooLast = 0L
+    private var gooFrameOn = false
+    private val gooShape = android.graphics.Path()
+    private val mergeShape = android.graphics.Path()
+    private var mergeGlass: GooGlass? = null
+    private var mergeAlpha = 0f
+    private var glassFade = 0f
+    private var glassFadeTarget = 0f
+    private var glassFadeAnim: android.animation.ValueAnimator? = null
+
+    private fun gooGap(): Float = dp(MiniPlayerGeometry.DISC_GAP_DP).toFloat()
+    private fun gooBlurPx(): Float = dp(ColorOsPill.BLUR_DP).toFloat()
+    private fun gooOut(): Float = dp(ColorOsPill.BRACKET_OUT_DP).toFloat()
+    private fun gooStroke(): Float = ColorOsPill.BRACKET_STROKE_DP * context.resources.displayMetrics.density
+    private fun gooSpan(rest: CoverMorphMotion.Box): Float = rest.w.coerceAtLeast(1f)
+
+    private fun showGoo(path: android.graphics.Path, rest: CoverMorphMotion.Box) {
+        colorOsHintsDrawn = null
+        placeGlass(glassView(merge = false), path, rest)
+    }
+
+    private fun showMerge(path: android.graphics.Path, rest: CoverMorphMotion.Box, alpha: Float) {
+        mergeAlpha = alpha
+        placeGlass(glassView(merge = true), path, rest)
+    }
+
+    private fun hideMerge() {
+        mergeAlpha = 0f
+        mergeGlass?.let { if (it.visibility != View.GONE) { it.clearShape(); it.visibility = View.GONE } }
+    }
+
+    private fun glassView(merge: Boolean): GooGlass {
+        val existing = if (merge) mergeGlass else colorOsGlass
+        if (existing != null) return existing
+        return GooGlass(context).also {
+            if (merge) mergeGlass = it else colorOsGlass = it
+            val at = player?.let { p -> host.indexOfChild(p) } ?: -1
+            host.addView(it, if (at >= 0) at else host.childCount, ViewGroup.LayoutParams(1, 1))
+            Gen.ownView(host, it)
+        }
+    }
+
+    private fun placeGlass(glass: GooGlass, path: android.graphics.Path, rest: CoverMorphMotion.Box) {
+        val bandH = (rest.h * 2f).roundToInt().coerceAtLeast(1)
+        if (glass.layoutParams.width != host.width || glass.layoutParams.height != bandH) {
+            glass.layoutParams = glass.layoutParams.apply { width = host.width; height = bandH }
+            glass.measure(View.MeasureSpec.makeMeasureSpec(host.width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(bandH, View.MeasureSpec.EXACTLY))
+            glass.layout(glass.left, glass.top, glass.left + host.width, glass.top + bandH)
+        }
+        glass.dress(MiniPlayerRuntime.materialGeneration) { MiniPlayerRuntime.material(it, loader) }
+        val xy = IntArray(2).also(host::getLocationOnScreen)
+        val bandTop = rest.cy() - bandH / 2f
+        val gx = -glass.left.toFloat()
+        val gy = bandTop - xy[1] - glass.top
+        if (glass === colorOsGlass) {
+            colorOsGlassX = gx
+            colorOsGlassY = gy
+        }
+        glass.translationX = gx
+        glass.translationY = gy
+        glass.setPath(path, xy[0].toFloat(), bandTop)
+        if (glass.visibility != View.VISIBLE) glass.visibility = View.VISIBLE
+    }
+
+    private fun hideGoo() {
+        colorOsHintsDrawn = null
+        hideMerge()
+        colorOsGlass?.let {
+            if (it.visibility == View.GONE) return
+            it.clearShape()
+            it.visibility = View.GONE
+        }
+    }
+
+    /**
+     * The finger dragging the capsule sideways with other islands in the row, [dx] from where it
+     * went down: a capsule's width is one switch, sampled directly on the next display frame.
+     */
+    private fun gooDrag(dx: Float) {
+        val view = player ?: return
+        val starting = !islandDragging
+        islandDragging = true
+        // A drag is not a press: the pill comes back up from the finger's press as it goes.
+        if (starting) shortcutDiscs.squeeze.pressPill(false)
+        if (starting) {
+            if (gooActive) {
+                // A switch still running from a let-go: the finger takes it where it is.
+                val rest = gooRest ?: return
+                gooHeld = true
+                gooBase = dx - gooP.value * gooSpan(rest) * if (gooNext) -1f else 1f
+            } else {
+                gooRest = view.restBoxOnScreen() ?: return
+                gooActive = true
+                gooHeld = true
+                gooBase = 0f
+                gooP.value = 0f
+                gooP.velocity = 0f
+                gooP.target = 0f
+                gooNext = dx < 0f
+            }
+        }
+        val rest = gooRest ?: return
+        val local = dx - gooBase
+        // The way is the finger's while nothing has come out yet.
+        if (goo == null && gooP.value < 0.02f && local != 0f) gooNext = local < 0f
+        val along = (if (gooNext) -local else local) / gooSpan(rest)
+        gooP.target = along.coerceIn(-0.05f, 1.05f)
+        gooRun()
+    }
+
+    /** The finger off: on to the end, or back, with the speed the gesture had. */
+    private fun gooLetGo(vx: Float) {
+        val rest = gooRest ?: run { endGoo(); return }
+        islandDragging = false
+        gooHeld = false
+        gooBase = 0f
+        val span = gooSpan(rest)
+        val v = (if (gooNext) -vx else vx) / span
+        val fling = GOO_FLING_DP * context.resources.displayMetrics.density / span
+        val on = v > fling || v > -fling && gooP.value > GOO_COMMIT_AT
+        gooP.velocity = v
+        gooP.target = if (on) 1f else 0f
+        gooP.response = GOO_RESPONSE
+        gooRun()
+    }
+
+    /** The next island (or the one before it) takes the capsule, run by the spring alone. */
+    private fun switchGoo(next: Boolean) {
+        val rest = player?.restBoxOnScreen() ?: return
+        gooRest = rest
+        gooActive = true
+        gooHeld = false
+        gooNext = next
+        gooP.value = 0f
+        gooP.velocity = 0f
+        gooP.target = 1f
+        gooP.response = GOO_RESPONSE
+        gooRun()
+    }
+
+    private fun gooRun() {
+        if (gooFrameOn) return
+        gooFrameOn = true
+        gooLast = 0L
+        Gen.frame(gooFrame)
+    }
+
+    private val gooFrame = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) { android.os.Trace.beginSection("MC goo"); try {
+            gooFrameOn = false
+            if (!gooActive) return
+            val rest = gooRest ?: return
+            val dt = if (gooLast == 0L) 1f / 120f
+                else ((frameTimeNanos - gooLast) / 1e9f).coerceIn(0f, 0.05f)
+            gooLast = frameTimeNanos
+            if (gooHeld) {
+                gooP.value = gooP.target
+                gooP.velocity = 0f
+            } else {
+                gooP.step(dt)
+            }
+            if (gooHeld && gooP.value >= 1f) {
+                // Draw the boundary before committing, even when one move crossed the entire switch.
+                gooDraw(1f)
+                completeGoo()
+                gooBase += gooSpan(rest) * if (gooNext) -1f else 1f
+                gooP.value -= 1f
+                gooP.target -= 1f
+            }
+            gooDraw(gooP.value)
+            if (!gooHeld && gooP.atRest()) {
+                if (gooP.target >= 1f) completeGoo()
+                endGoo()
+                return
+            }
+            // A held pose changes only on MOVE; do not animate toward a stationary finger.
+            if (!gooHeld) {
+                gooFrameOn = true
+                Gen.frame(this)
+            }
+        } finally { android.os.Trace.endSection() } }
+    }
+
+    /** The gesture at [p] of its way: the arriving island's edge across the row, with the finger. */
+    private fun gooDraw(p: Float) {
+        val rest = gooRest ?: return
+        val f = ColorOsPill.frame(rest, p, gooNext, gooGap(), gooOut(), gooStroke())
+        // Until the arriving island is round it is only glass; from there it has the capsule.
+        if (p >= ColorOsPill.roundAt(rest, gooStroke()) && (goo != null || beginGoo())) {
+            gooDrawSwitch(goo ?: return, f, p)
+            return
+        }
+        goo?.let(::revertGoo)
+        val view = player ?: return
+        view.beginMorph(layoutOnly = true)
+        view.setMorphFrame(f.old, f.old.h / 2f, 1f)
+        gooShrink(view, f.old, rest)
+        val (oldSharp, _) = ColorOsPill.oldContent(p)
+        view.setContentAlpha(1f)
+        view.setContentBlur((1f - oldSharp) * gooBlurPx())
+        gooShape.reset()
+        ColorOsPill.earGlass(f.new, outerLeft = !gooNext, rest, gooStroke(), gooShape)
+        gooBrackets(rest, f)
+        showGoo(gooShape, rest)
+        resetGlassFade()
+    }
+
+    /** The leaving island's content drawn in toward the bracket it hides in, as its glass narrows. */
+    private fun gooShrink(view: MiniPlayerView, old: CoverMorphMotion.Box, rest: CoverMorphMotion.Box,
+                          toLeft: Boolean = gooNext) {
+        val scale = (old.w / rest.w).coerceIn(0.2f, 1f)
+        view.setContentScale(scale, if (toLeft) old.h / 2f else old.w - old.h / 2f)
+    }
+
+    /** The two ears about [rest], scaled as ColorOS scales its ear views through a switch. */
+    private fun gooBrackets(rest: CoverMorphMotion.Box, f: ColorOsPill.Frame) {
+        ColorOsPill.neighbourPath(rest, right = gooNext, grow = f.bracket,
+            out = gooOut(), stroke = gooStroke(), into = gooShape)
+        ColorOsPill.neighbourPath(rest, right = !gooNext, grow = f.oldBracket,
+            out = gooOut(), stroke = gooStroke(), into = gooShape)
+    }
+
+    private fun gooDrawSwitch(g: GooSwitch, f: ColorOsPill.Frame, p: Float) {
+        val view = player ?: return
+        val blur = gooBlurPx()
+        val (oldSharp, oldSeen) = ColorOsPill.oldContent(p)
+        val (newSharp, newSeen) = ColorOsPill.newContent(p, ColorOsPill.roundAt(g.rest, gooStroke()))
+        // A capsule while wider than its ear's end; narrower it is drawn as its ear, its content gone.
+        val oldGlass = f.oldBean < 0f
+        fadeGlassTo(if (ColorOsPill.joinStrength(f.new, if (oldGlass) f.old else null, f.reach) > 0.1f) 1f else 0f)
+        val join = glassFade
+        swapMotion.ghostPill?.let {
+            if (!oldGlass) {
+                if (it.visibility == View.VISIBLE) it.visibility = View.INVISIBLE
+            } else {
+                if (it.visibility != View.VISIBLE) it.visibility = View.VISIBLE
+                it.setMorphFrame(f.old, minOf(f.old.w, f.old.h) / 2f, 1f - join)
+                gooShrink(it, f.old, g.rest)
+                it.setContentBlur((1f - oldSharp) * blur)
+                it.setContentAlpha(oldSeen)
+            }
+        }
+        view.setMorphFrame(f.new, f.new.h / 2f, 1f - join)
+        // Grown in from the side it arrives on.
+        gooShrink(view, f.new, g.rest, toLeft = !gooNext)
+        view.setContentBlur((1f - newSharp) * blur)
+        view.setContentAlpha(newSeen)
+        gooShape.reset()
+        // The capsules are the views' own glass; joined, the liquid glass takes them over.
+        if (!oldGlass) ColorOsPill.earGlass(f.old, outerLeft = gooNext, g.rest, gooStroke(), gooShape)
+        gooBrackets(g.rest, f)
+        showGoo(gooShape, g.rest)
+        if (join > 0.01f || glassFadeTarget > 0f) {
+            mergeShape.reset()
+            ColorOsPill.gooPath(f.new, if (oldGlass) f.old else null, mergeShape, f.reach)
+            showMerge(mergeShape, g.rest, join)
+        } else hideMerge()
+    }
+
+    /**
+     * The neighbour on the gesture's side takes the capsule: the pill holds it from here, a
+     * stand-in the island leaving. False with nothing to switch to.
+     */
+    private fun beginGoo(): Boolean {
+        val view = player ?: return false
+        val rest = gooRest ?: return false
+        val keys = islandKeys
+        if (keys.size < 2) return false
+        val next = gooNext
+        val oldKey = selectedIsland?.takeIf { it in keys } ?: keys[0]
+        val at = keys.indexOf(oldKey).coerceAtLeast(0)
+        val newKey = keys[(at + if (next) 1 else keys.size - 1) % keys.size]
+        val oldFrom = ColorOsPill.frame(rest, ColorOsPill.roundAt(rest, gooStroke()), next, gooGap(),
+            gooOut(), gooStroke()).old
+        aloneFirst = null
+        preferredSmall = null
+        selectedIsland = newKey
+        // The pill holds the new island from here; its frame is the gesture's.
+        refresh()
+        if (swapMotion.swap != null) swapMotion.endSwap()
+        swapMotion.startGhostForGoo(oldKey, oldFrom)
+        swapMotion.ghostPill?.let {
+            it.setMorphFrame(oldFrom, oldFrom.h / 2f, 1f)
+        }
+        view.beginMorph(layoutOnly = true)
+        goo = GooSwitch(next, oldKey, rest)
+        return true
+    }
+
+    /** Back short of the switch: the island that had the capsule has it again. */
+    private fun revertGoo(g: GooSwitch) {
+        goo = null
+        swapMotion.endGhostsForGoo()
+        if (g.oldKey in islandKeys) {
+            selectedIsland = g.oldKey
+            refresh()
+        }
+    }
+
+    /** A switch done: the stand-in goes, the arriving island has the capsule. */
+    private fun completeGoo() {
+        if (goo == null) return
+        goo = null
+        swapMotion.endGhostsForGoo()
+    }
+
+    private fun fadeGlassTo(target: Float) {
+        if (target == glassFadeTarget) return
+        glassFadeTarget = target
+        glassFadeAnim?.cancel()
+        glassFadeAnim = android.animation.ValueAnimator.ofFloat(glassFade, target).apply {
+            duration = (GLASS_FADE_MS * kotlin.math.abs(target - glassFade)).toLong().coerceAtLeast(1L)
+            interpolator = android.view.animation.PathInterpolator(0.33f, 0f, 0.67f, 1f)
+            addUpdateListener { a ->
+                glassFade = a.animatedValue as Float
+                player?.setMaterialAlpha(1f - glassFade)
+                swapMotion.ghostPill?.setMaterialAlpha(1f - glassFade)
+                mergeAlpha = glassFade
+                if (glassFade <= 0.01f && glassFadeTarget == 0f) hideMerge() else followMergeGlass()
+            }
+            start()
+        }
+    }
+
+    private fun resetGlassFade() {
+        glassFadeAnim?.cancel()
+        glassFadeAnim = null
+        glassFade = 0f
+        glassFadeTarget = 0f
+        hideMerge()
+    }
+
+    /** The merge glass at its fade alpha: same follow rules as the brackets' glass. */
+    private fun followMergeGlass() {
+        val g = mergeGlass ?: return
+        if (g.visibility == View.VISIBLE && g.alpha != mergeAlpha) g.alpha = mergeAlpha
+    }
+
+    private fun endGoo() {
+        resetGlassFade()
+        Gen.unframe(gooFrame)
+        gooFrameOn = false
+        val wasActive = gooActive
+        gooActive = false
+        gooHeld = false
+        gooBase = 0f
+        if (goo != null) completeGoo()
+        islandDragging = false
+        player?.let {
+            if (morph == null) it.endMorph()
+            it.setContentAlpha(1f)
+            it.setContentBlur(0f)
+            it.setMaterialAlpha(1f)
+        }
+        if (wasActive) {
+            schedulePosition()
+            colorOsHintsDrawn = null
+        }
+    }
+
     // ---- the finger on a row of islands
 
     private var islandDragging = false
@@ -1548,7 +1928,7 @@ internal class MiniPlayerController(
      * (2026-09-25, the user had the fade taken out).
      */
     fun islandDrag(dx: Float) {
-        islandDragStep(dx)
+        if (colorOs()) gooDrag(dx) else islandDragStep(dx)
     }
 
     private fun islandDragStep(dx: Float) {
@@ -1594,6 +1974,10 @@ internal class MiniPlayerController(
 
     /** The finger is off: over the threshold the switch runs, under it the row springs back. */
     fun islandDragEnd(commit: Boolean, next: Boolean, vx: Float = 0f) {
+        if (colorOs()) {
+            if (islandDragging || gooActive) gooLetGo(vx)
+            return
+        }
         if (!islandDragging) return
         // Past the row's end there is nothing to switch to: it springs back as from a short pull.
         val switchable = canSwitchIsland(next)
@@ -1612,6 +1996,8 @@ internal class MiniPlayerController(
     }
 
     override fun resetIslandDrag() {
+        // A ColorOS gesture the finger still holds is only ended by its own let-go.
+        if (gooActive && gooHeld) return
         if (!islandDragging) return
         islandDragging = false
         player?.let {
@@ -1927,6 +2313,9 @@ internal class MiniPlayerController(
         LockIslands.stopFolding()
         removeSmallIsland()
         noteMorphMotion.dropFlight()
+        runCatching { endGoo() }
+        mergeGlass?.let { runCatching { host.removeView(it) } }
+        mergeGlass = null
         colorOsGlass?.let { runCatching { host.removeView(it) } }
         colorOsGlass = null
         spareViews.forEach { runCatching { host.removeView(it) } }
@@ -3248,6 +3637,19 @@ internal const val MUSIC_ISLAND = "\u0000music"
 
 /** ColorOS's capsule content scale: smaller lines and buttons inside the same capsule. */
 private const val COLOROS_CONTENT_SCALE = 0.8f
+
+/** ColorOS's switch: the waist, the flow and the fold on one spring, without a bounce. */
+private const val GOO_RESPONSE = 0.42f
+private const val GOO_DAMPING = 0.95f
+
+/** Let go past this much of the gesture's way, it runs on to the end; short of it, back. */
+private const val GOO_COMMIT_AT = 0.22f
+
+/** A fling either way decides, faster than this, in dp a second. */
+private const val GOO_FLING_DP = 900f
+
+/** The views' glass and the liquid glass crossing over (ColorOS fades its card blur about this long). */
+private const val GLASS_FADE_MS = 220f
 
 /**
  * Sideways, tightly: the row is pressing on what is beside it - the torch, the camera, the small

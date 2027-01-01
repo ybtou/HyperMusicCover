@@ -1029,6 +1029,22 @@ internal class MiniPlayerView(context: Context) : FrameLayout(context) {
         super.dispatchDraw(canvas)
     }
 
+    /**
+     * The whole content scaled by [scale] about [pivotX] (in the pill's own pixels) on its middle
+     * line: ColorOS's leaving island draws its content in along the way it goes.
+     */
+    fun setContentScale(scale: Float, pivotX: Float) {
+        content.pivotX = pivotX
+        content.pivotY = height / 2f
+        content.scaleX = scale
+        content.scaleY = scale
+    }
+
+    /** Its own glass's alpha in a morph, between frames (a fade running on its own clock). */
+    fun setMaterialAlpha(alpha: Float) {
+        if (morphing) materialLayer.alpha = alpha.coerceIn(0f, 1f)
+    }
+
     fun setContentAlpha(alpha: Float) {
         val a = alpha.coerceIn(0f, 1f)
         contentAlpha = a
