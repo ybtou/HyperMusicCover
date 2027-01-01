@@ -933,7 +933,15 @@ internal class MiniPlayerView(context: Context) : FrameLayout(context) {
             toggle2.translationX = 0f
         }
         layoutOnly = false
+        // Given back at rest: no scale, stagger, alpha or blur left from whatever posed it.
         appearScale = 1f
+        content.pivotX = 0f
+        content.pivotY = 0f
+        content.scaleX = 1f
+        content.scaleY = 1f
+        clearAppearStagger()
+        setContentAlpha(1f)
+        setMorphContentBlur(0f)
         artworkMorphRadius = Float.NaN
         slot.invalidateOutline()
         slot.alpha = if (artworkHidden) 0f else 1f
