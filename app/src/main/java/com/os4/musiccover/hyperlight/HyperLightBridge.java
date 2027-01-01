@@ -119,32 +119,29 @@ public final class HyperLightBridge {
     }
 
     /**
-     * The 42-slot array for the lock screen, notification tint, at the given doze amount (0 the
-     * keyguard's look, 1 the full AOD's - the same interpolation HyperLight's editor uses).
-     * {@code null} when the client never started; the caller checks {@link #active()} first, so
-     * a stale snapshot is never applied.
+     * The 42-slot array for the lock screen, notification tint. {@code null} when the client
+     * never started; the caller checks {@link #active()} first, so a stale snapshot is never
+     * applied.
      *
      * <p>{@code isLightBackground} is passed false: the LOCKSCREEN scene does not use the
      * light-wallpaper darkening, and reading HyperOS's private isLightWallPaper field just for
      * that would put an unrelated symbol on the material path (they rename those fields).
      */
-    public static float[] tuned(float dozeAmount) {
+    public static float[] tuned() {
         HyperLightSoftGlassClient client = sClient;
         if (client == null) return null;
         float[] out = new float[HyperLightSoftGlassClient.GLASS_PARAMS_SIZE];
         client.tuneInto(null, out, HyperLightSoftGlassClient.Scene.LOCKSCREEN,
-                HyperLightSoftGlassClient.Tint.NOTIFICATION, dozeAmount, false, true);
+                HyperLightSoftGlassClient.Tint.NOTIFICATION, 0f, false, true);
         return out;
     }
 
     /**
-     * Marks {@code view} external-managed and hands it the tuned 42 slots. False when the link
-     * is off (nothing is touched) or the framework method is not on this build.
+     * Pushes the tuned array onto {@code view} while marking it external-managed. False when the
+     * link is off (nothing is touched) or the framework method is not on this build.
      */
-    public static boolean applyGlass(View view, float dozeAmount) {
-        if (view == null || !active()) return false;
-        float[] params = tuned(dozeAmount);
-        if (params == null) return false;
+    public static boolean applyGlass(View view, float[] params) {
+        if (view == null || params == null || !active()) return false;
         // Resolve the method first: marking the view external-managed without being able to
         // push the array would take it out of HyperLight's hands for nothing.
         Method m = setMiGlass();
@@ -157,6 +154,11 @@ public final class HyperLightBridge {
             Xp.w(TAG + "setMiGlass on pill failed: " + t);
             return false;
         }
+    }
+
+    /** Same as {@link #applyGlass(View, float[])} with the current snapshot's tuned array. */
+    public static boolean applyGlass(View view) {
+        return applyGlass(view, tuned());
     }
 
     /** The glass blur radii through HyperLight's percentage, unchanged while the link is off. */
