@@ -917,13 +917,13 @@ object MiniPlayerRuntime {
                 val colours = IntArray(6) { args[4 + it] as Int }
                 blendMethod?.invoke(null, ctx, view, false, colours, false)
                 val params = args[10] as? FloatArray
-                if (args[12] == true && params != null) {
-                    glassMethod?.invoke(null, view, params)
-                    // The OEM AOD frame is another source of the same 42 slots. With the
-                    // HyperLight link on, this module stays the writer: same tuned array, at the
-                    // frame's own doze depth, so the pill does not flip between two materials.
-                    if (HyperLightBridge.active()) HyperLightBridge.applyGlass(view, aodDimFraction)
-                }
+                // The AOD run and its wake transition stay the OEM's: these per-frame arrays ease
+                // between the keyguard's and the full AOD's glass over the whole run, and the
+                // HyperLight preset is a single static recipe (only slot 34 interpolates). A pill
+                // rewritten here would hold its AOD look for the whole wake and switch to the lit
+                // recipe in one step at settle - the instant dark-to-bright the user saw. The
+                // preset is applied by material() and by settleAodDim once the run is over.
+                if (args[12] == true && params != null) glassMethod?.invoke(null, view, params)
             } else {
                 val id = ctx.resources.getIdentifier("notification_media_fullaod_item_bg", "drawable",
                     "com.android.systemui")
@@ -989,8 +989,8 @@ object MiniPlayerRuntime {
             if (view.isAttachedToWindow) {
                 if (!home) material(view, cl, view in notificationDressedViews)
                 // "home" leaves the view on the last dim frame, which wore the OEM's glass
-                // params when the link is on; put the tuned lock-screen array back.
-                else if (HyperLightBridge.active()) HyperLightBridge.applyGlass(view, aodDimFraction)
+                // params through the wake; the run is over, so the lit preset goes back on.
+                else if (HyperLightBridge.active()) HyperLightBridge.applyGlass(view, 0f)
             } else {
                 // Out of its window now, dimmed while it was in: dressed again when it comes
                 // back, or it came back dark on a lit screen with nothing left to undo it.
@@ -2221,8 +2221,10 @@ object MiniPlayerRuntime {
             // HyperLight's soft-glass preset, while the user's switch is on: the pill is ours,
             // so its 42 slots are set here and the view is marked external-managed, telling
             // HyperLight's own hooks to leave it alone (one writer, not two). Off: not touched.
-            if (HyperLightBridge.active()) {
-                HyperLightBridge.applyGlass(view, aodDimFraction)
+            // An AOD run in progress keeps the OEM's per-frame arrays (see dimView); dressing
+            // then only plays the OEM recipe and the preset returns at settleAodDim.
+            if (aodDimArgs == null && HyperLightBridge.active()) {
+                HyperLightBridge.applyGlass(view, 0f)
             }
             dressedViews.add(view)
             noteDressing(view, worn, missed)
@@ -2265,7 +2267,10 @@ object MiniPlayerRuntime {
 
     /** One live pill against the current snapshot: the 42 slots and its container's blur radii. */
     private fun applyHyperLight(v: ImageView) {
-        HyperLightBridge.applyGlass(v, aodDimFraction)
+        // While an AOD run is on screen the OEM's per-frame arrays own the glass (dimView); the
+        // preset goes back on when the run settles at the lock screen.
+        if (aodDimArgs != null) return
+        HyperLightBridge.applyGlass(v, 0f)
         val raw = hyperLightBlurBase[v] ?: return
         val container = v.parent as? View ?: return
         val ring = HyperLightBridge.tuneGlassBlur(raw[0], raw[1])
