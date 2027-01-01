@@ -12,6 +12,7 @@ import com.os4.musiccover.Main
 import com.os4.musiccover.lyrics.TrackName
 import com.os4.musiccover.Gen
 import com.os4.musiccover.Xp
+import com.os4.musiccover.hyperlight.HyperLightBridge
 import com.os4.musiccover.immersive.ImmersiveHost
 import android.content.Context
 import android.content.SharedPreferences
@@ -187,6 +188,10 @@ object MiniPlayerRuntime {
         }
         aodDimFrames = 0
         IslandMaterial.retire()
+        // HyperLight's observer and worker thread belong to this generation: stop them here so
+        // a hot reload leaves no stale client behind.
+        HyperLightBridge.stop()
+        hyperLightBlurBase.clear()
         aodDimDepth = -1f
         aodDimFlat = false
         // The AOD dressing belongs to the views that just went; left here it would hand the
@@ -246,6 +251,9 @@ object MiniPlayerRuntime {
 
     @JvmStatic fun install(classLoader: ClassLoader) {
         loader = classLoader
+        // HyperLight's read-only soft-glass snapshot; see HyperLightBridge. The reapply runs on
+        // the main thread (the client's listener posts there, and a settings After already is).
+        HyperLightBridge.setReapplier { reapplyHyperLight() }
         if (hooksInstalled) return
         hooksInstalled = true
         runCatching {
@@ -749,6 +757,12 @@ object MiniPlayerRuntime {
         java.util.Collections.newSetFromMap(java.util.WeakHashMap())
     private val notificationDressedViews: MutableSet<ImageView> =
         java.util.Collections.newSetFromMap(java.util.WeakHashMap())
+    /**
+     * The OEM's glass blur radii (small, big) each pill's container was given by material(),
+     * kept so a HyperLight snapshot change can re-scale them from the raw values - the scaled
+     * radius is never fed back as a base (double percentages would compound).
+     */
+    private val hyperLightBlurBase = WeakHashMap<ImageView, IntArray>()
     // Views may never return. Neither this weak-key registry nor its listeners may retain them.
     // Gen's weak attach registration still removes live listeners when this generation retires.
     private val pendingAodRedress = WeakHashMap<ImageView, View.OnAttachStateChangeListener>()
@@ -903,7 +917,13 @@ object MiniPlayerRuntime {
                 val colours = IntArray(6) { args[4 + it] as Int }
                 blendMethod?.invoke(null, ctx, view, false, colours, false)
                 val params = args[10] as? FloatArray
-                if (args[12] == true && params != null) glassMethod?.invoke(null, view, params)
+                if (args[12] == true && params != null) {
+                    glassMethod?.invoke(null, view, params)
+                    // The OEM AOD frame is another source of the same 42 slots. With the
+                    // HyperLight link on, this module stays the writer: same tuned array, at the
+                    // frame's own doze depth, so the pill does not flip between two materials.
+                    if (HyperLightBridge.active()) HyperLightBridge.applyGlass(view, aodDimFraction)
+                }
             } else {
                 val id = ctx.resources.getIdentifier("notification_media_fullaod_item_bg", "drawable",
                     "com.android.systemui")
@@ -968,6 +988,9 @@ object MiniPlayerRuntime {
             }
             if (view.isAttachedToWindow) {
                 if (!home) material(view, cl, view in notificationDressedViews)
+                // "home" leaves the view on the last dim frame, which wore the OEM's glass
+                // params when the link is on; put the tuned lock-screen array back.
+                else if (HyperLightBridge.active()) HyperLightBridge.applyGlass(view, aodDimFraction)
             } else {
                 // Out of its window now, dimmed while it was in: dressed again when it comes
                 // back, or it came back dark on a lit screen with nothing left to undo it.
@@ -2179,10 +2202,15 @@ object MiniPlayerRuntime {
                 util.getMethod("applyContainerViewBlur", Context::class.java, View::class.java,
                     Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
                     Boolean::class.javaPrimitiveType).invoke(null, ctx, container, 0, 0, false)
+                // The container's glass blur radii, through HyperLight's global percentage when
+                // the link is on (HyperLightBridge returns them untouched otherwise). The raw
+                // values are kept so reapplyHyperLight can re-scale them without compounding.
+                val smallRaw = res.getDimensionPixelSize(id("dimen", "notification_glass_small_blur_max_radius"))
+                val bigRaw = res.getDimensionPixelSize(id("dimen", "notification_glass_big_blur_max_radius"))
+                hyperLightBlurBase[view] = intArrayOf(smallRaw, bigRaw)
+                val ring = HyperLightBridge.tuneGlassBlur(smallRaw, bigRaw)
                 View::class.java.getMethod("setMiGlassBlurRadius", Int::class.javaPrimitiveType,
-                    Int::class.javaPrimitiveType).invoke(container,
-                    res.getDimensionPixelSize(id("dimen", "notification_glass_small_blur_max_radius")),
-                    res.getDimensionPixelSize(id("dimen", "notification_glass_big_blur_max_radius")))
+                    Int::class.javaPrimitiveType).invoke(container, ring[0], ring[1])
                 // No setMiBlurWinType here (#186). ElementSurfaceModel calls it on its own
                 // SurfaceControlViewHost window; the shade window keeps it for the window's
                 // whole life, and with it SurfaceFlinger drops the rounded corners of layers
@@ -2190,6 +2218,12 @@ object MiniPlayerRuntime {
                 if (notificationStyle) matchRowContainer(container)
             } }
             val worn = IslandMaterial.replay(view, classLoader)
+            // HyperLight's soft-glass preset, while the user's switch is on: the pill is ours,
+            // so its 42 slots are set here and the view is marked external-managed, telling
+            // HyperLight's own hooks to leave it alone (one writer, not two). Off: not touched.
+            if (HyperLightBridge.active()) {
+                HyperLightBridge.applyGlass(view, aodDimFraction)
+            }
             dressedViews.add(view)
             noteDressing(view, worn, missed)
             // Dressed in the AOD - a small island coming up there: dimmed as the rest are.
@@ -2204,6 +2238,41 @@ object MiniPlayerRuntime {
             view.setImageDrawable(GradientDrawable().apply { setColor(0x9E1F2324.toInt()) })
             matNoteLimited("dress") { "${matTag(view)} FAILED, plain fill: $cause" }
         }
+    }
+
+    /**
+     * HyperLight's snapshot or the link's switch moved (main thread): dress the live pills again
+     * so they wear the new preset - or, when the link went off, hand the views back to HyperLight
+     * (drop the external-managed tag) and replay the OEM recipe once. A view whose effect was
+     * replayed while untagged may have been rewritten by HyperLight; the tag is set before the
+     * tuned array is pushed, so from then on this module is the only writer.
+     */
+    private fun reapplyHyperLight() {
+        val live = dressedViews.toList()
+        if (live.isEmpty()) return
+        val on = HyperLightBridge.active()
+        for (v in live) {
+            runCatching {
+                if (on) {
+                    applyHyperLight(v)
+                } else if (v.getTag(com.os4.musiccover.hyperlight.HyperLightSoftGlassClient.VIEW_TAG_EXTERNAL_MANAGED) != null) {
+                    HyperLightBridge.clearManaged(v)
+                    material(v, loader ?: v.context.classLoader, notificationDressedViews.contains(v))
+                }
+            }.onFailure { Xp.log("MCMini: HyperLight re-dress failed: $it") }
+        }
+    }
+
+    /** One live pill against the current snapshot: the 42 slots and its container's blur radii. */
+    private fun applyHyperLight(v: ImageView) {
+        HyperLightBridge.applyGlass(v, aodDimFraction)
+        val raw = hyperLightBlurBase[v] ?: return
+        val container = v.parent as? View ?: return
+        val ring = HyperLightBridge.tuneGlassBlur(raw[0], raw[1])
+        runCatching {
+            View::class.java.getMethod("setMiGlassBlurRadius", Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType).invoke(container, ring[0], ring[1])
+        }.onFailure { Xp.log("MCMini: HyperLight blur radius not refreshed: $it") }
     }
 
     // ---------------------------------------------------------------- the material log

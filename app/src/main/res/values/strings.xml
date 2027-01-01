@@ -296,6 +296,8 @@
     <string name="mini_height">锁屏岛高度</string>
     <string name="mini_height_summary">同时调整两侧锁屏快捷功能的图标大小</string>
     <string name="mini_widen">快捷功能关闭后加宽锁屏岛</string>
+    <string name="mini_hyperlight">柔光玻璃跟随 HyperLight</string>
+    <string name="mini_hyperlight_summary">音乐岛的柔光玻璃采用 HyperLight 当前的滑杆与模糊设置，需要安装 HyperLight 并开启它的柔光玻璃</string>
     <string name="mini_normals_in_stack">普通通知不上岛</string>
     <string name="mini_nav_keep_on">导航时屏幕常亮</string>
     <string name="mini_status_at_date">原底部状态信息显示在日期后</string>

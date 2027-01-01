@@ -43,6 +43,7 @@ internal fun MiniPlayerPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) 
     val context = LocalContext.current
     var configText by remember { mutableStateOf(MiniPlayerConfig.defaultJson()) }
     var alive by remember { mutableStateOf(false) }
+    var hyperLight by remember { mutableStateOf(false) }
     var schema by remember { mutableIntStateOf(0) }
     val ready = alive && schema >= MiniPlayerConfig.SCHEMA_VERSION
     val config = remember(configText) { JSONObject(configText) }
@@ -59,6 +60,7 @@ internal fun MiniPlayerPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) 
         val reply = ModuleBridge.queryAlive(context)
         asked = true
         alive = reply.alive
+        hyperLight = reply.hyperLight
         schema = reply.miniConfigSchema
         if (reply.alive && reply.miniConfigSchema >= MiniPlayerConfig.SCHEMA_VERSION)
             configText = reply.miniConfig
@@ -131,6 +133,17 @@ internal fun MiniPlayerPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) 
                             checked = config.optBoolean(MiniPlayerConfig.ADAPTIVE_WIDTH),
                             enabled = ready,
                             onCheckedChange = { push(MiniPlayerConfig.ADAPTIVE_WIDTH, it) })
+                        // HyperLight SFG API (read-only): the pill's soft glass follows
+                        // HyperLight's sliders. Off by default; needs HyperLight there with its
+                        // own soft glass on - without it the switch changes nothing on screen.
+                        SwitchPreference(title = stringResource(R.string.mini_hyperlight),
+                            summary = stringResource(R.string.mini_hyperlight_summary),
+                            checked = hyperLight,
+                            enabled = ready,
+                            onCheckedChange = {
+                                hyperLight = it
+                                ModuleBridge.setHyperLight(context, it)
+                            })
                     }
                     SmallTitle(text = stringResource(R.string.mini_section_notifications))
                     AppCard(Modifier.nextCard()) {

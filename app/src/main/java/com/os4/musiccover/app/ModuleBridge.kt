@@ -204,6 +204,8 @@ object ModuleBridge {
         val transit: Boolean = SettingSpec.TRANSIT.defBool,
         /** 取餐码: a 微信 order page's pickup code on the island (Settings.PICKUP). */
         val pickup: Boolean = SettingSpec.PICKUP.defBool,
+        /** 音乐岛的柔光玻璃跟随 HyperLight（SFG API，默认关，见 Settings.HYPERLIGHT）. */
+        val hyperLight: Boolean = SettingSpec.HYPERLIGHT.defBool,
         /**
          * 取餐码云端名单的状态：ColorOS 那一份自己的更新日期（空字符串＝从未同步过），
          * 和它有几个小程序。设置页那行「手动刷新取餐码云端规则」的副标题读的就是它。
@@ -682,6 +684,12 @@ object ModuleBridge {
     fun setPickup(context: Context, on: Boolean) =
         setting(context, SettingSpec.PICKUP, on) {
             send(context, "pickup") { putExtra("on", on) }
+        }
+
+    /** 音乐岛柔光玻璃跟随 HyperLight（SFG API，只读快照）。 */
+    fun setHyperLight(context: Context, on: Boolean) =
+        setting(context, SettingSpec.HYPERLIGHT, on) {
+            send(context, "hlglass") { putExtra("on", on) }
         }
 
     /**
@@ -1208,6 +1216,7 @@ object ModuleBridge {
             settingsRev = b.getLong("settings_rev", 0L),
             hostInstallId = b.getString("install_id") ?: "",
             pickup = b.bool(SettingSpec.PICKUP),
+            hyperLight = b.bool(SettingSpec.HYPERLIGHT),
             rulesDate = b.getString("rulesdate") ?: "",
             rulesCount = b.getInt("rulescount", 0),
             shade = b.keySet()

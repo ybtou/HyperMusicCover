@@ -285,6 +285,8 @@
     <string name="mini_height">Island height</string>
     <string name="mini_height_summary">Also resize the lock screen quick function icons on either side</string>
     <string name="mini_widen">Widen the lock screen island when quick functions are off</string>
+    <string name="mini_hyperlight">Match HyperLight soft glass</string>
+    <string name="mini_hyperlight_summary">The music island uses HyperLight's current soft-glass sliders and blur. Requires HyperLight installed with its soft glass on</string>
     <string name="mini_normals_in_stack">Keep ordinary notifications off islands</string>
     <string name="mini_nav_keep_on">Keep the screen on while navigating</string>
     <string name="mini_status_at_date">Bottom status info shown after the date</string>
