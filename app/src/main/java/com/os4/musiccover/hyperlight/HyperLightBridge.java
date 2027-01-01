@@ -120,10 +120,15 @@ public final class HyperLightBridge {
     }
 
     /**
-     * Makes sure the view is not marked external-managed: our own client never sets that tag,
-     * but an older generation of this module may have left it on a view that survived a hot
-     * reload. HyperLight's hooks read the tag and stay away when it is Boolean.TRUE.
+     * Tells HyperLight's hooks to leave this view alone, so this module's own glass recipe is
+     * the single writer when the link is OFF. The tag is read by HyperLight's hooks at entry
+     * (Boolean.TRUE means early-out); clearing it hands the view back to HyperLight.
      */
+    public static void markExternalManaged(View view) {
+        if (view != null) HyperLightSoftGlassClient.markExternalManaged(view);
+    }
+
+    /** Lets HyperLight's hooks write this view's glass again (link ON). */
     public static void clearManaged(View view) {
         if (view != null) view.setTag(HyperLightSoftGlassClient.VIEW_TAG_EXTERNAL_MANAGED, null);
     }

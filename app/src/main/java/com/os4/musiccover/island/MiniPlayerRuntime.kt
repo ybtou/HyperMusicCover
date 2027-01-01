@@ -979,10 +979,10 @@ object MiniPlayerRuntime {
             }
             if (view.isAttachedToWindow) {
                 if (!home) material(view, cl, view in notificationDressedViews)
-                // "home" leaves the view on the last dim frame. With the HyperLight link on,
-                // HyperLight's own hooks own the glass and keep it in step across the wake;
-                // clear any stale external-managed tag rather than pushing a second recipe.
-                else if (HyperLightBridge.active()) HyperLightBridge.clearManaged(view)
+                // "home" leaves the view on the last dim frame. Keep the ownership tag in step
+                // with the link (HyperLight on -> clear, off -> external-managed) without
+                // pushing a second glass recipe over the wake's last frame.
+                else applyHyperLightOwnership(view)
             } else {
                 // Out of its window now, dimmed while it was in: dressed again when it comes
                 // back, or it came back dark on a lit screen with nothing left to undo it.
@@ -2208,11 +2208,17 @@ object MiniPlayerRuntime {
                 if (notificationStyle) matchRowContainer(container)
             } }
             val worn = IslandMaterial.replay(view, classLoader)
-            // With the HyperLight link on, HyperLight's own hooks are the single writer of this
-            // view's glass: clear any external-managed tag a previous generation left behind,
-            // and push no parameters of our own (two recipes stacked caused the AOD wake jump).
-            // The AOD run's own per-frame blends stay with the OEM (dimView).
-            if (HyperLightBridge.active()) HyperLightBridge.clearManaged(view)
+            // One writer at a time. With the HyperLight link ON, clear the external-managed tag
+            // and replay the OEM recipe once so HyperLight's hooks become the sole writer of the
+            // glass (including its AOD transition). With the link OFF, mark the view
+            // external-managed first so HyperLight's hooks early-out and this module's recipe
+            // becomes the sole writer. Stacking the two is what broke the AOD wake.
+            if (HyperLightBridge.active()) {
+                HyperLightBridge.clearManaged(view)
+                IslandMaterial.replay(view, classLoader)
+            } else {
+                HyperLightBridge.markExternalManaged(view)
+            }
             dressedViews.add(view)
             noteDressing(view, worn, missed)
             // Dressed in the AOD - a small island coming up there: dimmed as the rest are.
@@ -2230,9 +2236,12 @@ object MiniPlayerRuntime {
     }
 
     /**
-     * HyperLight's snapshot or the link's switch moved (main thread): make sure HyperLight's
-     * hooks are the sole writer when the link is on (clear any stale external-managed tag), and
-     * replay the OEM material once when the link goes off.
+     * HyperLight's snapshot or the link's switch moved (main thread): hand ownership of the
+     * live pills over in one direction or the other, and replay the recipe once so the new
+     * writer's glass parameters are actually on screen. No snapshot change needs this while the
+     * link is ON - HyperLight's own hooks react to their snapshot directly - but re-dressing
+     * while ON is harmless (still untagged, still HyperLight's writer); going OFF is the one
+     * that matters (tag first, then replay).
      */
     private fun reapplyHyperLight() {
         val live = dressedViews.toList()
@@ -2240,14 +2249,19 @@ object MiniPlayerRuntime {
         val on = HyperLightBridge.active()
         for (v in live) {
             runCatching {
-                if (on) {
-                    HyperLightBridge.clearManaged(v)
-                } else if (v.getTag(com.os4.musiccover.hyperlight.HyperLightSoftGlassClient.VIEW_TAG_EXTERNAL_MANAGED) != null) {
-                    HyperLightBridge.clearManaged(v)
+                if (on) applyHyperLightOwnership(v)
+                else {
+                    HyperLightBridge.markExternalManaged(v)
                     material(v, loader ?: v.context.classLoader, notificationDressedViews.contains(v))
                 }
             }.onFailure { Xp.log("MCMini: HyperLight re-dress failed: $it") }
         }
+    }
+
+    /** Ownership tag only: ON lets HyperLight's hooks write, OFF keeps them away. */
+    private fun applyHyperLightOwnership(v: ImageView) {
+        if (HyperLightBridge.active()) HyperLightBridge.clearManaged(v)
+        else HyperLightBridge.markExternalManaged(v)
     }
 
     // ---------------------------------------------------------------- the material log
