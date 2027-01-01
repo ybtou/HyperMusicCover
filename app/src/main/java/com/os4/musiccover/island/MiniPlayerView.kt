@@ -160,12 +160,15 @@ internal class MiniPlayerView(context: Context) : FrameLayout(context) {
         title.setTextColor(color)
         artist.setTextColor(color)
         if (toggleOverride == null) lastPlaying?.let { playing ->
-            // The AOD eases the ink every frame of its run (#123); a new drawable parsed the
-            // icon's path again each time, so the one already showing takes the colour.
-            val icon = if (playing) ICON_PAUSE else ICON_PLAY
-            val shown = (toggle.drawable as? MiniPlayerPathDrawable)?.takeIf { it.pathData == icon }
-            if (shown != null) shown.color = color
-            else toggle.setImageDrawable(MiniPlayerPathDrawable(icon, color))
+            if (fitArtwork) setPlayFace(playing, animate = false)
+            else {
+                // The AOD eases the ink every frame of its run (#123); a new drawable parsed the
+                // icon's path again each time, so the one already showing takes the colour.
+                val icon = if (playing) ICON_PAUSE else ICON_PLAY
+                val shown = (toggle.drawable as? MiniPlayerPathDrawable)?.takeIf { it.pathData == icon }
+                if (shown != null) shown.color = color
+                else toggle.setImageDrawable(MiniPlayerPathDrawable(icon, color))
+            }
         }
     }
     private var artworkRadiusPx = dp(12).toFloat()
@@ -187,6 +190,54 @@ internal class MiniPlayerView(context: Context) : FrameLayout(context) {
     private var tracking = false
     private var toggleShown = true
     private var lastHeightRadiusDp = 27f
+
+    /** The pill's content scaled with its actual frame rather than by changing the buttons. */
+    private var compactScale = 1f
+
+    fun setCompactScale(scale: Float) {
+        if (kotlin.math.abs(compactScale - scale) < 0.001f) return
+        compactScale = scale.coerceIn(0.7f, 1f)
+        title.textSize = 12.8f * compactScale
+        artist.textSize = 12f * compactScale
+        updateGeometry(lastHeightRadiusDp)
+    }
+
+    /**
+     * ColorOS: the picture at its own shape - a square cover square, a wide one wide - on a
+     * rounded rectangle as tall as the circle was, instead of cut to the small island's circle.
+     */
+    private var fitArtwork = false
+
+    fun setFitArtwork(fit: Boolean) {
+        if (fitArtwork == fit) return
+        fitArtwork = fit
+        updateGeometry(lastHeightRadiusDp)
+        if (toggleOverride == null) lastPlaying?.let { setPlayFace(it, animate = false) }
+    }
+
+    private fun setPlayFace(playing: Boolean, animate: Boolean) {
+        val avd = if (!fitArtwork) null else runCatching {
+            val name = if (playing == animate) "ic_media_pause_animation" else "ic_media_play_animation"
+            context.getDrawable(resources.getIdentifier(name, "drawable", context.packageName))
+        }.getOrNull()?.mutate()?.apply { setTint(Color.WHITE) }
+        val pad = if (avd != null) dp(7.5f) else dp(8)
+        toggle.scaleType = if (avd != null) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER
+        toggle.setPadding(pad, pad, pad, pad)
+        toggle.setImageDrawable(avd ?: MiniPlayerPathDrawable(if (playing) ICON_PAUSE else ICON_PLAY, ink))
+        if (animate) (avd as? android.graphics.drawable.Animatable)?.start()
+    }
+
+    private fun artworkAspect(b: Bitmap?): Float =
+        if (b == null || b.width <= 0 || b.height <= 0) 1f
+        else (b.width.toFloat() / b.height).coerceIn(0.5f, 2f)
+
+    /** The pieces at their new places now, not on the next pass: a shape change mid-flight jumped. */
+    private fun layoutNow() {
+        if (!isLaidOut || restWidth() <= 1 || restHeight() <= 1) return
+        measure(MeasureSpec.makeMeasureSpec(restWidth(), MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(restHeight(), MeasureSpec.EXACTLY))
+        layout(left, top, left + restWidth(), top + restHeight())
+    }
 
     init {
         clipToOutline = true
@@ -321,9 +372,9 @@ internal class MiniPlayerView(context: Context) : FrameLayout(context) {
             if (artworkOverride == null) artwork.setImageBitmap(cover)
         }
         if (lastPlaying != playing) {
+            val was = lastPlaying
             lastPlaying = playing
-            if (toggleOverride == null) toggle.setImageDrawable(MiniPlayerPathDrawable(
-                if (playing) ICON_PAUSE else ICON_PLAY, ink))
+            if (toggleOverride == null) setPlayFace(playing, animate = was != null)
         }
         onToggle = togglePlayback
         onPrevious = skipPrevious
@@ -1066,32 +1117,36 @@ internal class MiniPlayerView(context: Context) : FrameLayout(context) {
      */
     private fun updateGeometry(heightRadiusDp: Float) {
         lastHeightRadiusDp = heightRadiusDp
-        val height = dp(heightRadiusDp * 2f).coerceAtLeast(dp(48))
-        val verticalPadding = max(dp(7), height / 9)
-        val artworkSize = (height * ShortcutDisc.ICON_SHARE).toInt().coerceAtLeast(dp(24))
-        val horizontalPadding = max(dp(10), height / 7)
-        slot.layoutParams = LayoutParams(artworkSize, artworkSize, Gravity.CENTER_VERTICAL).apply {
-            leftMargin = horizontalPadding
+        val height = (dp(heightRadiusDp * 2f).coerceAtLeast(dp(48)) * compactScale).roundToInt()
+        val verticalPadding = max(dp(7f * compactScale), height / 9)
+        val artworkSize = (height * ShortcutDisc.ICON_SHARE).toInt().coerceAtLeast(dp(24f * compactScale))
+        val horizontalPadding = max(dp(10f * compactScale), height / 7)
+        val shaped = fitArtwork && !artworkBare
+        val artworkWidth = if (shaped) (artworkSize * artworkAspect(lastArtwork)).roundToInt() else artworkSize
+        // ColorOS: the picture a little in from the capsule's round end.
+        val artLeft = horizontalPadding + if (fitArtwork) dp(ART_INSET_DP * compactScale) else 0
+        slot.layoutParams = LayoutParams(artworkWidth, artworkSize, Gravity.CENTER_VERTICAL).apply {
+            leftMargin = artLeft
         }
-        val toggleSize = dp(40).coerceAtMost((height - verticalPadding * 2).coerceAtLeast(dp(34)))
+        val toggleSize = dp(40f * compactScale).coerceAtMost((height - verticalPadding * 2).coerceAtLeast(dp(34f * compactScale)))
         val toggleW = max(toggleSize, toggleWidePx)
         val toggle2W = max(toggleSize, toggle2WidePx)
         toggle.layoutParams = LayoutParams(toggleW, toggleSize, Gravity.CENTER_VERTICAL or Gravity.END).apply {
-            rightMargin = max(dp(8), verticalPadding)
+            rightMargin = max(dp(8f * compactScale), verticalPadding)
         }
         // The second button's own width: what the text gives up for it as it comes in.
         toggleSizePx = toggle2W
         // Two shells side by side, as the row sets them (2026-09-25: 6dp read as too far apart).
         toggleGapPx = dp(FACE_GAP_DP)
         toggle2.layoutParams = LayoutParams(toggle2W, toggleSize, Gravity.CENTER_VERTICAL or Gravity.END).apply {
-            rightMargin = max(dp(8), verticalPadding) + toggleW + toggleGapPx
+            rightMargin = max(dp(8f * compactScale), verticalPadding) + toggleW + toggleGapPx
         }
-        textRightBase = if (toggleShown) toggleW + max(dp(10), verticalPadding) else horizontalPadding
+        textRightBase = if (toggleShown) toggleW + max(dp(10f * compactScale), verticalPadding) else horizontalPadding
         textColumn.layoutParams = LayoutParams(-1, -1, Gravity.CENTER_VERTICAL).apply {
-            leftMargin = horizontalPadding + artworkSize + max(dp(10), height / 8)
+            leftMargin = artLeft + artworkWidth + max(dp(10f * compactScale), height / 8)
             rightMargin = textRightBase + ((toggle2W + toggleGapPx) * secondShown).toInt()
         }
-        val radius = artworkSize / 2f
+        val radius = if (shaped) artworkSize * ART_CORNER_SHARE else artworkSize / 2f
         artworkRadiusPx = radius
         slot.background = if (artworkBare) null else rounded(Color.rgb(55, 55, 55), radius)
         slot.outlineProvider = object : ViewOutlineProvider() {
@@ -1101,6 +1156,9 @@ internal class MiniPlayerView(context: Context) : FrameLayout(context) {
             }
         }
         slot.invalidateOutline()
+        // A new shape for the picture is laid out at once: a morph holds the pass back until it
+        // ends, and a cover flight aimed at the old square meanwhile.
+        if (slot.width != artworkWidth || slot.height != artworkSize) layoutNow()
     }
 
     private fun rounded(color: Int, radius: Float) = GradientDrawable().apply {
@@ -1126,6 +1184,12 @@ internal class ActionFace(
 )
 
 private const val SECOND_MS = 320L
+
+/** A shaped (ColorOS) picture's corner, of its height. */
+private const val ART_CORNER_SHARE = 0.22f
+
+/** How much further in from the capsule's end a ColorOS picture sits. */
+private const val ART_INSET_DP = 4f
 
 /** Room round a focus button's picture, and between two of them. */
 private const val FACE_PAD_DP = 4

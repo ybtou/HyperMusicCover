@@ -103,14 +103,6 @@ internal fun MiniPlayerPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) 
                     SmallTitle(text = stringResource(R.string.mini_section_look))
                     AppCard(Modifier.nextCard()) {
                         AppDropdownPreference(
-                            title = stringResource(R.string.mini_style),
-                            items = listOf(stringResource(R.string.mini_style_row), stringResource(R.string.mini_style_stack)),
-                            selectedIndex = config.optInt(MiniPlayerConfig.STYLE, MiniPlayerConfig.STYLE_ROW)
-                                .coerceIn(MiniPlayerConfig.STYLE_ROW, MiniPlayerConfig.STYLE_STACK),
-                            enabled = ready,
-                            onSelectedIndexChange = { push(MiniPlayerConfig.STYLE, it) },
-                        )
-                        AppDropdownPreference(
                             title = stringResource(R.string.mini_pill_style),
                             items = listOf(stringResource(R.string.mini_pill_style_hyperos),
                                 stringResource(R.string.mini_pill_style_coloros)),
@@ -121,6 +113,18 @@ internal fun MiniPlayerPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) 
                                     MiniPlayerConfig.STYLE_COLOROS else MiniPlayerConfig.STYLE_HYPEROS)
                             },
                         )
+                        // ColorOS's capsule shows one island at a time, so the super island's
+                        // arrangement (side by side / stacked) does not apply: hidden and off.
+                        if (!MiniPlayerConfig.colorOs(config)) {
+                            AppDropdownPreference(
+                                title = stringResource(R.string.mini_style),
+                                items = listOf(stringResource(R.string.mini_style_row), stringResource(R.string.mini_style_stack)),
+                                selectedIndex = config.optInt(MiniPlayerConfig.STYLE, MiniPlayerConfig.STYLE_ROW)
+                                    .coerceIn(MiniPlayerConfig.STYLE_ROW, MiniPlayerConfig.STYLE_STACK),
+                                enabled = ready,
+                                onSelectedIndexChange = { push(MiniPlayerConfig.STYLE, it) },
+                            )
+                        }
                         // The height slider sizes the island and the shortcut discs together. The
                         // pill's width and artwork radius remain fixed.
                         ValueSlider(

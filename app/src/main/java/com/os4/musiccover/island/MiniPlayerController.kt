@@ -395,8 +395,25 @@ internal class MiniPlayerController(
     /** The islands wear the ordinary notification's colours and soft glass, always (2026-10-09). */
     override fun notificationMaterial(): Boolean = true
 
-    override fun stackedStyle(): Boolean =
+    /**
+     * ColorOS's capsule shows one island at a time - the arrangement style (side by side /
+     * stacked) belongs to the super island and is off while ColorOS is chosen.
+     */
+    override fun stackedStyle(): Boolean = !MiniPlayerConfig.colorOs(config) &&
         config.optInt(MiniPlayerConfig.STYLE, MiniPlayerConfig.STYLE_ROW) == MiniPlayerConfig.STYLE_STACK
+
+    /** ColorOS's capsule: the row has one island and the neighbours as brackets. */
+    private fun colorOs(): Boolean = MiniPlayerConfig.colorOs(config)
+
+    /**
+     * The pill's own face: ColorOS shrinks the pill's content and fits the picture at its own
+     * shape, instead of the super island's full-size lines and round-cropped thumbnail.
+     */
+    private fun stylePillFace(view: MiniPlayerView) {
+        val c = colorOs()
+        view.setCompactScale(if (c) COLOROS_CONTENT_SCALE else 1f)
+        view.setFitArtwork(c)
+    }
 
     override fun smallRestHeight(): Int = if (stackedStyle())
         MiniPlayerGeometry.stackBackSizePx(shortcutDiscs.discDiameter()) else shortcutDiscs.discDiameter()
@@ -1401,18 +1418,22 @@ internal class MiniPlayerController(
     private var colorOsGlass: GooGlass? = null
     private val colorOsShape = android.graphics.Path()
     private var colorOsHintsDrawn: List<Any>? = null
+    private var colorOsGlassX = 0f
+    private var colorOsGlassY = 0f
+    private val colorOsFollowMatrix = android.graphics.Matrix()
 
     /**
      * ColorOS's row stands a bracket either side of the capsule - the neighbours, folded away.
      * Drawn as one GooGlass under the pill every pre-draw, keyed on the rest frame so an
-     * unchanged frame does not ask for another one. Hidden out of the ColorOS style, while a
-     * morph, swap or spread is on screen, or with fewer than two islands to swipe between.
+     * unchanged frame does not ask for another one. The brackets follow the pill's nudge and
+     * whenever the row's zoom/fade puts an animation matrix on it. Hidden out of the ColorOS
+     * style, while a morph, swap or spread is on screen, or with fewer than two islands.
      */
     private fun colorOsFollowHints() {
         val view = player
         val rest = view?.takeIf {
             MiniPlayerConfig.colorOs(config) && islandKeys.size >= 2 &&
-                it.visibility == View.VISIBLE && !islandDragging &&
+                it.visibility == View.VISIBLE &&
                 spreadMotion.spread == null && morph == null && swapMotion.swap == null &&
                 cardExchange.exchange == null
         }?.restBoxOnScreen()
@@ -1436,6 +1457,23 @@ internal class MiniPlayerController(
         if (g != null && g.visibility == View.VISIBLE && view != null) {
             val a = view.alpha * view.transitionAlpha
             if (g.alpha != a) g.alpha = a
+            val nx = view.nudgeX
+            val ny = view.nudgeY
+            if (g.translationX != colorOsGlassX + nx) g.translationX = colorOsGlassX + nx
+            if (g.translationY != colorOsGlassY + ny) g.translationY = colorOsGlassY + ny
+            val m = view.animationMatrix
+            if (m == null || m.isIdentity) {
+                if (g.animationMatrix != null) g.setAnimationMatrix(null)
+            } else {
+                // The pill's matrix is the host's conjugated into the pill's slot: back into the
+                // host's, then into the glass's own slot.
+                colorOsFollowMatrix.set(m)
+                colorOsFollowMatrix.preTranslate(-view.left.toFloat(), -view.top.toFloat())
+                colorOsFollowMatrix.postTranslate(view.left.toFloat(), view.top.toFloat())
+                colorOsFollowMatrix.preTranslate(g.left.toFloat(), g.top.toFloat())
+                colorOsFollowMatrix.postTranslate(-g.left.toFloat(), -g.top.toFloat())
+                if (g.animationMatrix != colorOsFollowMatrix) g.setAnimationMatrix(colorOsFollowMatrix)
+            }
         }
     }
 
@@ -1458,8 +1496,10 @@ internal class MiniPlayerController(
         g.dress(MiniPlayerRuntime.materialGeneration) { MiniPlayerRuntime.material(it, loader) }
         val xy = IntArray(2).also(host::getLocationOnScreen)
         val bandTop = rest.cy() - bandH / 2f
-        g.translationX = -g.left.toFloat()
-        g.translationY = bandTop - xy[1] - g.top
+        colorOsGlassX = -g.left.toFloat()
+        colorOsGlassY = bandTop - xy[1] - g.top
+        g.translationX = colorOsGlassX
+        g.translationY = colorOsGlassY
         g.setPath(path, xy[0].toFloat(), bandTop)
         if (g.visibility != View.VISIBLE) g.visibility = View.VISIBLE
     }
@@ -1467,6 +1507,7 @@ internal class MiniPlayerController(
     private fun hideColorOsHints() {
         colorOsHintsDrawn = null
         val g = colorOsGlass ?: return
+        if (g.animationMatrix != null) g.setAnimationMatrix(null)
         if (g.visibility != View.GONE) {
             g.clearShape()
             g.visibility = View.GONE
@@ -3098,6 +3139,7 @@ internal class MiniPlayerController(
         if (view.visibility != View.VISIBLE || spreadMotion.spread != null) return
         val small = smallKey != null
         val rest = pillRest(small) ?: return
+        stylePillFace(view)
         val pillWidth = rest.width
         val height = rest.height
         val centerY = rest.centerY
@@ -3180,6 +3222,9 @@ internal class MiniPlayerController(
 
 /** The music's place in the row of islands, beside the notifications' keys. */
 internal const val MUSIC_ISLAND = "\u0000music"
+
+/** ColorOS's capsule content scale: smaller lines and buttons inside the same capsule. */
+private const val COLOROS_CONTENT_SCALE = 0.8f
 
 /**
  * Sideways, tightly: the row is pressing on what is beside it - the torch, the camera, the small
