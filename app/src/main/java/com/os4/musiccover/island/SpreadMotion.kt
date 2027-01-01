@@ -85,12 +85,24 @@ internal class SpreadMotion(
         /** The progress the clock was last asked to follow (ClockRoom.roomForRows). */
         var clockP = Float.NaN
         /**
-         * ColorOS: the whole row's progress on the media island's own spring - MiniCardMorph's
-         * CoverMorphMotion stepped with Settings.SPRING - so the spread opens and folds with the
-         * same response and damping as the media island opening into its card.
+         * Stacked (HyperOS): the row's progress on MiniCardMorph's own CoverMorphMotion, stepped
+         * with Settings.SPRING. ColorOS runs on [spring] instead; the two never share a frame.
          */
         var ease: CoverMorphMotion? = null
         var easeAt = 0L
+        /**
+         * ColorOS: the whole row on a Jelly spring at the media island's own response
+         * (Settings.SPRING) with a little more give (COLOROS_SPREAD_DAMPING / FOLD_DAMPING), so
+         * the spread opens and folds with the media island's timing and overshoots its end once.
+         * Its raw value may leave [0, 1]; only the clamped progress reaches the scroll, the
+         * alphas and the clock, and the overshoot reaches the morphs as a small vertical nudge.
+         */
+        var spring: Jelly? = null
+        var springAt = 0L
+        /** Where [spring] is going: 1 the list, 0 the fold. Kept across a finger's release. */
+        var springTo = 1f
+        /** When the landed list last asked the stack for LIST (FOLD_FINISH_MS throttle). */
+        var listAskedAt = 0L
         /** When the landed fold last asked the stack to count itself folded. */
         var foldAskedAt = 0L
     }
@@ -184,14 +196,23 @@ internal class SpreadMotion(
         finger.target = if (MiniPlayerStackGesture.commits(
                 finger.y - finger.startY, velocityY, views.density(), cancelled)) 0f else 1f
         // From the finger's last place and speed: down the screen is toward the islands (0).
-        finger.motion.value = finger.progress()
-        finger.motion.velocity = if (cancelled || finger.range <= 0f) 0f
-            else (-velocityY / finger.range).coerceIn(-COLLAPSE_RELEASE_SPEED, COLLAPSE_RELEASE_SPEED)
-        finger.motion.target = finger.target
+        val m = finger.motion
+        m.value = finger.progress().coerceIn(0f, 1f)
+        m.response = Settings.SPRING.get()
+        m.damping = when {
+            s.stacked -> 0.8f
+            finger.target == 0f -> COLOROS_FOLD_DAMPING
+            else -> COLOROS_SPREAD_DAMPING
+        }
+        m.velocity = if (cancelled || finger.range <= 0f) 0f
+            else if (s.stacked) (-velocityY / finger.range).coerceIn(-COLLAPSE_RELEASE_SPEED, COLLAPSE_RELEASE_SPEED)
+            else SpreadRebound.releaseVelocity(m.value, velocityY, finger.range, finger.target, m.response)
+        m.target = finger.target
         finger.ended = true
         s.still = 0
-        // ColorOS: the finger's CoverMorphMotion spring (Settings.SPRING) runs the rest; the
-        // scroll follows it in moveSpread, frame by frame.
+        // ColorOS: the release spring (Jelly, COLOROS_FOLD_DAMPING / COLOROS_SPREAD_DAMPING) runs
+        // the rest and overshoots its end; the scroll follows its clamped progress in moveSpread,
+        // frame by frame. Stacked keeps its own scroll and the morph's 0.80 damping.
         if (s.stacked) NumState.goTo(if (finger.target == 0f) "NUMBER" else "LIST", why = "island collapse released")
     }
 
@@ -427,10 +448,19 @@ internal class SpreadMotion(
         // SystemUI out of NUMBER (exitNumState) and runs its own row fades. Finger-driven stays
         // on followFinger's scroll, as upstream.
         LockIslands.openStack("spread", scroll = held == null)
-        if (!s.stacked) s.ease = CoverMorphMotion().apply {
-            value = s.progress
-            velocity = 0f
-            target = 1f
+        if (!s.stacked) {
+            // ColorOS: the open runs from wherever it is to the list on a Jelly spring at the
+            // media island's own response (Settings.SPRING), damped at COLOROS_SPREAD_DAMPING
+            // (ColorOS's capsule-to-stack bounce with a touch more give) so it overshoots the
+            // list once and settles. Created before the first pose, as the ease it replaces was,
+            // so a degenerate first read still animates in over real frames.
+            s.spring = Jelly(Settings.SPRING.get(), COLOROS_SPREAD_DAMPING).apply {
+                value = s.progress.coerceIn(0f, 1f)
+                velocity = 0f
+                target = 1f
+            }
+            s.springTo = 1f
+            s.springAt = 0L
         }
         if (held != null) {
             // From the pill to the row as it is now, and on by the scroll still to come: the
@@ -545,8 +575,14 @@ internal class SpreadMotion(
         return (s.progress + eased.coerceIn(-maxStep, maxStep)).coerceIn(0f, 1f)
     }
 
-    private fun applySpread(s: Spread, p: Float) {
+    private fun applySpread(s: Spread, p: Float, raw: Float = p) {
         s.progress = p
+        // ColorOS rebound: the spring's overshoot is shown only as a small vertical nudge of
+        // the morphs' containers, never as progress - the scroll, every alpha and the clock
+        // read the clamped p. The row's travel is the nudge's unit and SPREAD_REBOUND_MAX_DP
+        // caps it, so a fast spring cannot throw a card across the screen or stretch its frame.
+        val reboundNudgePx = if (s.stacked) 0f else SpreadRebound.nudgePx(raw,
+            kotlin.math.abs(s.cardsY - s.islandsY).toFloat(), views.dp(SPREAD_REBOUND_MAX_DP).toFloat())
         var hiddenTurn = 0
         for (item in s.items) {
             val itemProgress = if (s.stacked && item.seat == SEAT_HIDDEN && !item.wasOut) {
@@ -557,10 +593,12 @@ internal class SpreadMotion(
             val m = item.morph
             if (m != null) {
                 // ColorOS: the progress the spread runs on (the media island's spring, moveSpread)
-                // posed as it is; the morph's own style owns the content blur (setMorphContentBlur)
+                // posed clamped; the morph's own style owns the content blur (setMorphContentBlur)
                 // and its cleanup. A second blur channel here outlived the spread - after a fold
-                // the capsule's content stayed blurred at up to 20dp and read as gone.
-                m.led(itemProgress)
+                // the capsule's content stayed blurred at up to 20dp and read as gone. The
+                // overshoot reaches it as a nudge (past the card at the list, past the capsule
+                // on the fold), so the whole container gives without being stretched.
+                m.led(itemProgress, reboundNudgePx)
                 continue
             }
             // Out as its card from before: whole while the list opens, fading only as it folds.
@@ -712,6 +750,40 @@ internal class SpreadMotion(
         if (kotlin.math.abs(v.alpha - alpha) > 0.002f) v.alpha = alpha
     }
 
+    /**
+     * ColorOS: the spread's own spring for this frame, stepped and returned raw - it may pass
+     * the target end by a few percent (the bounce); the caller clamps before the scroll and the
+     * alphas, and feeds the overshoot to the morphs only as a nudge. Response is the media
+     * island's Settings.SPRING; the damping depends on which end it is going to.
+     */
+    private fun colorOsSpring(s: Spread): Float {
+        val e = s.spring ?: Jelly(Settings.SPRING.get(), COLOROS_SPREAD_DAMPING).also {
+            it.value = s.progress.coerceIn(0f, 1f)
+            s.spring = it
+            s.springAt = 0L
+        }
+        val now = android.os.SystemClock.uptimeMillis()
+        val dt = if (s.springAt == 0L) 1f / 120f else ((now - s.springAt) / 1000f).coerceIn(0f, 0.05f)
+        s.springAt = now
+        e.response = Settings.SPRING.get()
+        e.target = s.springTo
+        e.damping = if (s.springTo < 0.5f) COLOROS_FOLD_DAMPING else COLOROS_SPREAD_DAMPING
+        e.step(dt)
+        return e.value
+    }
+
+    /**
+     * ColorOS: the spring driving the row has finished - the release spring, or the pull-home
+     * finger's own once it has been let go. A spread ends only then so its rebound is seen out
+     * instead of being cut off the first time the raw value crosses an end. Stacked is its own
+     * scroll's timing and always reads as rested here.
+     */
+    private fun springRest(s: Spread): Boolean {
+        if (s.stacked) return true
+        val f = s.collapseFinger
+        return if (f != null) f.ended && !f.settling() else s.spring?.atRest() != false
+    }
+
     /** Opening or closing: every island on the stack's scroll, until the stack rests at an end. */
     private fun moveSpread(s: Spread) {
         s.finger?.takeIf { !it.ended && s.phase == SPREAD_OPENING }?.let { followFinger(s, it) }
@@ -719,38 +791,51 @@ internal class SpreadMotion(
         s.collapseFinger?.step()
         val collapseFinger = s.collapseFinger
         val fingerDown = s.finger?.ended == false || collapseFinger?.ended == false || stackDragged()
-        val p: Float
+        // The spring's raw value: it may pass either end by a few percent on the rebound. Only
+        // the clamped p (SpreadRebound.progress) goes to the scroll and the alphas; the morphs
+        // also get the overshoot as a nudge (applySpread).
+        var raw: Float
+        var driveScroll = true
         if (s.stacked || fingerDown) {
-            p = collapseFinger?.progress() ?: spreadProgress(s, y)
-            if (!s.stacked) s.ease?.let { it.value = p; it.velocity = 0f }
+            raw = collapseFinger?.progress() ?: spreadProgress(s, y)
+            driveScroll = false
+            // Under the finger the spring only follows where it is: no inertia of its own.
+            if (!s.stacked) s.spring?.let { it.value = raw.coerceIn(0f, 1f); it.velocity = 0f }
         } else if (collapseFinger != null) {
-            // ColorOS: let go, the collapse finger's own CoverMorphMotion spring (Settings.SPRING)
-            // runs the row; the stack's scroll tied to it, frame by frame, so the cards and the
-            // capsule move together.
-            p = collapseFinger.progress().coerceIn(0f, 1f)
-            NumState.setScroll(s.islandsY + ((s.cardsY - s.islandsY) * p).roundToInt())
-        } else {
-            // ColorOS: the whole row on the media island's own spring - MiniCardMorph's
-            // CoverMorphMotion at Settings.SPRING, damping 0.80 - so the spread opens and folds
-            // with the same response as the media island opening into its card. The stack's
-            // scroll follows the spring every frame (as foldColorOs does): left to its own
-            // folme scroll the list opened and folded in about 0.4s, faster than the capsule.
+            // ColorOS: let go, the collapse finger's own Jelly spring (COLOROS_FOLD_DAMPING for a
+            // fold, COLOROS_SPREAD_DAMPING for a snap back) runs the row; the stack's scroll
+            // tied to its clamped progress, frame by frame, so the cards and the capsule move
+            // together and the rebound plays out at the end.
+            raw = collapseFinger.progress()
+            if (!s.stacked) s.spring?.let { it.value = raw.coerceIn(0f, 1f); it.velocity = 0f }
+        } else if (s.stacked) {
+            // Stacked (HyperOS): the row on MiniCardMorph's own CoverMorphMotion at Settings.SPRING.
             val e = s.ease ?: CoverMorphMotion().also { it.value = s.progress; s.ease = it; s.easeAt = 0L }
             val now = android.os.SystemClock.uptimeMillis()
             val dt = if (s.easeAt == 0L) 1f / 120f else ((now - s.easeAt) / 1000f).coerceIn(0f, 0.05f)
             s.easeAt = now
             e.target = if (s.phase == SPREAD_CLOSING) 0f else 1f
             e.step(dt, Settings.SPRING.get())
-            p = e.value.coerceIn(0f, 1f)
-            NumState.setScroll(s.islandsY + ((s.cardsY - s.islandsY) * p).roundToInt())
+            raw = e.value.coerceIn(0f, 1f)
+        } else {
+            // ColorOS: the whole row on a Jelly spring at the media island's own response
+            // (Settings.SPRING), damped (COLOROS_SPREAD_DAMPING / FOLD_DAMPING) so it overshoots
+            // its end once and settles. The stack's scroll follows the clamped progress every
+            // frame (as foldColorOs does): left to its own folme scroll the list opened and
+            // folded in about 0.4s, faster than the capsule.
+            raw = colorOsSpring(s)
         }
-        s.rawProgress = p
+        val p = raw.coerceIn(0f, 1f)
+        // Stacked has no rebound of its own: raw and clamped progress are the same value there.
+        if (s.stacked) raw = p
+        if (driveScroll) NumState.setScroll(s.islandsY + ((s.cardsY - s.islandsY) * p).roundToInt())
+        s.rawProgress = raw
         if (s.items.any { it.morph?.active == false }) {
             // The lock screen's guard ended a morph (asleep, say): straight to the nearer end.
             endSpread(folded = p < 0.5f, why = "a morph was ended")
             return
         }
-        applySpread(s, visibleSpreadProgress(s, p))
+        applySpread(s, visibleSpreadProgress(s, p), raw)
         followClock(s)
         // ColorOS: the open list's ordinary rows can be left with content alpha 0 by an
         // interrupted crossfade; hold them whole while the spread is out as the list.
@@ -762,19 +847,22 @@ internal class SpreadMotion(
             s.still = 0
             return
         }
-        // At an end and the stack already reading that state, no finger on it: done now. The fold
-        // overshoots - the scroll ran to -275 and took 700ms coming back to 0 - and waiting for it
-        // to stand still held the media card out for all of it after the islands had landed
-        // (the user's "pause" on a pull down, 2026-09-30). The finger by the stack's own drag
-        // alone: the overshoot is a pull past the scroll too (os= in the frame log), not a finger.
+        // At an end, the spring at rest and the stack already reading that state, no finger on
+        // it: done now. The fold overshoots - the scroll ran to -275 and took 700ms coming back
+        // to 0 - and waiting for it to stand still held the media card out for all of it after
+        // the islands had landed (the user's "pause" on a pull down, 2026-09-30). The finger by
+        // the stack's own drag alone: the overshoot is a pull past the scroll too (os= in the
+        // frame log), not a finger. ColorOS adds its own spring: passing an end at speed long
+        // precedes resting there, and ending on the first arrival cut the rebound off, so the
+        // release spring has to be at rest (springRest) before the row is handed back.
         if (!stackDragged()) {
             if (s.phase == SPREAD_CLOSING && p <= 0.02f && s.progress <= 0.005f &&
-                NumState.inNumber == true) {
+                NumState.inNumber == true && springRest(s)) {
                 endSpread(folded = true, why = "folded")
                 return
             }
             if (s.phase == SPREAD_OPENING && p >= 0.995f && s.progress >= 0.995f &&
-                NumState.state() == "LIST" && (s.stacked || s.ease?.atRest() != false)) {
+                NumState.state() == "LIST" && springRest(s)) {
                 finishOpen(s, y)
                 return
             }
@@ -787,11 +875,13 @@ internal class SpreadMotion(
             // ColorOS: the spring in moveSpread takes the row home; the scroll follows it.
             if (s.stacked) NumState.goTo("NUMBER", why = "spread let go folding at ${"%.2f".format(p)}")
         }
-        // ColorOS: the spring has landed on the fold but the stack has not counted itself
-        // folded yet (its own scroll asked to finish the job, as foldColorOs does).
+        // ColorOS: the spring has landed on the fold and rests there, but the stack has not
+        // counted itself folded yet (its own scroll asked to finish the job, as foldColorOs
+        // does). Only once the release spring is at rest: the raw value passes 0 during the
+        // rebound while p reads 0, and kicking then cut the bounce off.
         val nowForKick = android.os.SystemClock.uptimeMillis()
         if (!s.stacked && s.phase == SPREAD_CLOSING && p <= 0.02f && NumState.inNumber != true &&
-            nowForKick - s.foldAskedAt > FOLD_KICK_MS) {
+            springRest(s) && nowForKick - s.foldAskedAt > FOLD_KICK_MS) {
             s.foldAskedAt = nowForKick
             NumState.goTo("NUMBER", why = "colorOS fold finish")
         }
@@ -802,7 +892,7 @@ internal class SpreadMotion(
         // "stuck" three frames in, wherever the spring was taking it.
         val moving = s.collapseFinger?.let { !it.ended || it.settling() }
             ?: (y != s.lastY || NumState.busy() || dragged ||
-                (!s.stacked && s.phase != SPREAD_WAIT && s.ease?.atRest() == false))
+                (!s.stacked && s.phase != SPREAD_WAIT && s.spring?.atRest() == false))
         s.still = if (moving) 0 else s.still + 1
         s.lastY = y
         // The native scroll can finish in one frame. Keep drawing the morph until its visible
@@ -816,13 +906,22 @@ internal class SpreadMotion(
         when {
             p >= 0.98f && (s.stacked || NumState.state() == "LIST") -> finishOpen(s, y)
             p <= 0.02f -> endSpread(folded = true, why = "folded")
-            // ColorOS: the spring landed near the list but the stack still reads STACK (the
-            // pile) or NUMBER - hand it to SystemUI's own LIST scroll once rather than opening
-            // onto a pile (which hides the ordinary notifications).
-            !s.stacked && p >= 0.95f && !s.nudged -> {
-                s.nudged = true
-                s.still = 0
-                NumState.goTo("LIST", anim = true, why = "spread land list")
+            // ColorOS: the spring landed near the list, at rest, but the stack still reads
+            // STACK (the pile) or NUMBER - hand it to SystemUI's own LIST scroll again rather
+            // than opening onto a pile (which hides the ordinary notifications). Only at rest,
+            // and throttled to FOLD_FINISH_MS instead of once: the old one-shot mark could be
+            // spent on the first arrival while the bounce was still running. Past the give-up
+            // window the open ends here as it did before rather than asking for ever.
+            !s.stacked && p >= 0.95f && NumState.state() != "LIST" -> {
+                val nowAsk = android.os.SystemClock.uptimeMillis()
+                if (late) {
+                    spreadTrace("spread opened short at ${"%.2f".format(p)} ($y of ${s.cardsY})")
+                    finishOpen(s, y)
+                } else if (springRest(s) && nowAsk - s.listAskedAt > FOLD_FINISH_MS) {
+                    s.listAskedAt = nowAsk
+                    s.still = 0
+                    NumState.goTo("LIST", anim = true, why = "spread land list")
+                }
             }
             // Pulled toward home and come to rest short of it: home, whichever end is nearer. Sent
             // to the nearer one, a pull let go at 0.57 was sent back out to the list (filmed
@@ -941,13 +1040,28 @@ internal class SpreadMotion(
         s.still = 0
         s.nudged = false
         if (!s.stacked) {
-            // ColorOS: the media island's spring takes on from the finger's speed.
-            val span = if (f.span > 0f) f.span else (s.cardsY - s.islandsY).toFloat().let { kotlin.math.abs(it) }.coerceAtLeast(1f)
-            val e = s.ease ?: CoverMorphMotion().also { s.ease = it }
-            e.value = s.progress.coerceIn(0f, 1f)
-            e.velocity = (-velocityY / span).coerceIn(-MAX_SPREAD_SPEED, MAX_SPREAD_SPEED)
+            // ColorOS: the spread's Jelly spring (Settings.SPRING) takes on from the finger's
+            // speed, toward the end chosen; the release velocity is capped by the distance left
+            // so the rebound peaks at a few percent (SpreadRebound.releaseVelocity).
+            val span = if (f.span > 0f) f.span
+                else (s.cardsY - s.islandsY).toFloat().let { kotlin.math.abs(it) }.coerceAtLeast(1f)
+            val p = s.progress.coerceIn(0f, 1f)
+            val e = s.spring ?: Jelly(Settings.SPRING.get(), COLOROS_SPREAD_DAMPING).also { s.spring = it }
+            e.response = Settings.SPRING.get()
+            e.value = p
             e.target = if (f.toList) 1f else 0f
-            s.easeAt = 0L
+            e.damping = if (f.toList) COLOROS_SPREAD_DAMPING else COLOROS_FOLD_DAMPING
+            e.velocity = if (cancelled) 0f
+                else SpreadRebound.releaseVelocity(p, velocityY, span, e.target, e.response)
+            s.springTo = e.target
+            s.springAt = 0L
+            if (!f.toList) {
+                // Let go short of opening it folds home: a closing spread, so the tail, the
+                // NUMBER kick and the finish see a fold - as a pull down from the list does.
+                s.phase = SPREAD_CLOSING
+                s.since = android.os.SystemClock.uptimeMillis()
+                s.visualAt = s.since
+            }
         } else {
             NumState.goTo(if (f.toList) "LIST" else "NUMBER", why = "spread let go")
         }
@@ -1082,13 +1196,17 @@ internal class SpreadMotion(
             s.islandsY = islandsY
             startSpreadMorphs(s, toCards = false)
             s.phase = SPREAD_CLOSING
-            // ColorOS: the fold runs on the media island's spring from where the row stands.
+            // ColorOS: the fold runs on the row's Jelly spring from where it stands, at
+            // COLOROS_FOLD_DAMPING so it overshoots the capsule once before resting there.
             if (!s.stacked) {
-                val e = s.ease ?: CoverMorphMotion().also { s.ease = it }
+                val e = s.spring ?: Jelly(Settings.SPRING.get(), COLOROS_FOLD_DAMPING).also { s.spring = it }
+                e.response = Settings.SPRING.get()
+                e.damping = COLOROS_FOLD_DAMPING
                 e.value = s.progress.coerceIn(0f, 1f)
                 e.velocity = 0f
                 e.target = 0f
-                s.easeAt = 0L
+                s.springTo = 0f
+                s.springAt = 0L
             }
             s.since = android.os.SystemClock.uptimeMillis()
             s.visualAt = s.since
@@ -1173,8 +1291,11 @@ internal class SpreadMotion(
     }
 }
 
-/** ColorOS: the progress speed a fling hands the spread's spring (MiniCardMorph's MAX_RELEASE_SPEED). */
-private const val MAX_SPREAD_SPEED = 5f
+/**
+ * ColorOS: how long the landed fold waits before asking the stack to count itself folded again.
+ * Asked only once the release spring is at rest, so it never lands mid-bounce.
+ */
+private const val FOLD_KICK_MS = 150L
 
-/** ColorOS: how long the landed fold waits for the stack to read NUMBER before asking again. */
-private const val FOLD_KICK_MS = 60L
+/** ColorOS: the same throttle for asking the stack for LIST when the list's spring has landed. */
+private const val FOLD_FINISH_MS = 150L
