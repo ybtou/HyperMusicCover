@@ -405,6 +405,9 @@ internal class MiniPlayerController(
     /** ColorOS's capsule: the row has one island and the neighbours as brackets. */
     private fun colorOs(): Boolean = MiniPlayerConfig.colorOs(config)
 
+    /** ColorOS's row runs at 0.8x: the capsule and the two shortcut buttons. */
+    private fun rowStyleScale(): Float = if (colorOs()) 0.8f else 1f
+
     /**
      * The pill's own face: ColorOS shrinks the pill's content and fits the picture at its own
      * shape, instead of the super island's full-size lines and round-cropped thumbnail.
@@ -1422,57 +1425,74 @@ internal class MiniPlayerController(
     private var colorOsGlassY = 0f
     private val colorOsFollowMatrix = android.graphics.Matrix()
 
+    private var colorOsHintsAlpha = 0f
+    private var colorOsHintsAt = 0L
+
     /**
      * ColorOS's row stands a bracket either side of the capsule - the neighbours, folded away.
      * Drawn as one GooGlass under the pill every pre-draw, keyed on the rest frame so an
      * unchanged frame does not ask for another one. The brackets follow the pill's nudge and
-     * whenever the row's zoom/fade puts an animation matrix on it. Hidden out of the ColorOS
-     * style, while a morph, swap or spread is on screen, or with fewer than two islands.
+     * the row's animation matrix, fade out while an island switches (drag, swap, morph, spread)
+     * and fade back in once the capsule has settled.
      */
     private fun colorOsFollowHints() {
         val view = player
-        val rest = view?.takeIf {
-            MiniPlayerConfig.colorOs(config) && islandKeys.size >= 2 &&
-                it.visibility == View.VISIBLE &&
-                spreadMotion.spread == null && morph == null && swapMotion.swap == null &&
-                cardExchange.exchange == null
-        }?.restBoxOnScreen()
-        if (rest == null) {
-            hideColorOsHints()
-            return
-        }
-        val now = listOf(rest.x, rest.y, rest.w, rest.h, host.width, MiniPlayerRuntime.materialGeneration)
-        if (now != colorOsHintsDrawn) {
-            val out = dp(ColorOsPill.BRACKET_OUT_DP).toFloat()
-            val stroke = ColorOsPill.BRACKET_STROKE_DP * context.resources.displayMetrics.density
-            colorOsShape.reset()
-            ColorOsPill.neighbourPath(rest, right = false, grow = 1f, out = out, stroke = stroke,
-                into = colorOsShape)
-            ColorOsPill.neighbourPath(rest, right = true, grow = 1f, out = out, stroke = stroke,
-                into = colorOsShape)
-            showColorOsGlass(colorOsShape, rest)
-            colorOsHintsDrawn = now
-        }
-        val g = colorOsGlass
-        if (g != null && g.visibility == View.VISIBLE && view != null) {
-            val a = view.alpha * view.transitionAlpha
-            if (g.alpha != a) g.alpha = a
-            val nx = view.nudgeX
-            val ny = view.nudgeY
-            if (g.translationX != colorOsGlassX + nx) g.translationX = colorOsGlassX + nx
-            if (g.translationY != colorOsGlassY + ny) g.translationY = colorOsGlassY + ny
-            val m = view.animationMatrix
-            if (m == null || m.isIdentity) {
-                if (g.animationMatrix != null) g.setAnimationMatrix(null)
-            } else {
-                // The pill's matrix is the host's conjugated into the pill's slot: back into the
-                // host's, then into the glass's own slot.
-                colorOsFollowMatrix.set(m)
-                colorOsFollowMatrix.preTranslate(-view.left.toFloat(), -view.top.toFloat())
-                colorOsFollowMatrix.postTranslate(view.left.toFloat(), view.top.toFloat())
-                colorOsFollowMatrix.preTranslate(g.left.toFloat(), g.top.toFloat())
-                colorOsFollowMatrix.postTranslate(-g.left.toFloat(), -g.top.toFloat())
-                if (g.animationMatrix != colorOsFollowMatrix) g.setAnimationMatrix(colorOsFollowMatrix)
+        val basic = view != null && MiniPlayerConfig.colorOs(config) && islandKeys.size >= 2 &&
+            view.visibility == View.VISIBLE
+        val switching = islandDragging || spreadMotion.spread != null || morph != null ||
+            swapMotion.swap != null || cardExchange.exchange != null
+        val rest = if (basic && !switching) view!!.restBoxOnScreen() else null
+        val now = android.os.SystemClock.uptimeMillis()
+        val dt = if (colorOsHintsAt == 0L) 16f else (now - colorOsHintsAt).coerceIn(0L, 100L).toFloat()
+        colorOsHintsAt = now
+        val target = if (rest != null) 1f else 0f
+        val step = dt / 140f
+        colorOsHintsAlpha = if (colorOsHintsAlpha < target)
+            kotlin.math.min(target, colorOsHintsAlpha + step)
+        else kotlin.math.max(target, colorOsHintsAlpha - step)
+
+        if (rest != null) {
+            val key = listOf(rest.x, rest.y, rest.w, rest.h, host.width, MiniPlayerRuntime.materialGeneration)
+            if (key != colorOsHintsDrawn) {
+                val out = dp(ColorOsPill.BRACKET_OUT_DP).toFloat()
+                val stroke = ColorOsPill.BRACKET_STROKE_DP * context.resources.displayMetrics.density
+                colorOsShape.reset()
+                ColorOsPill.neighbourPath(rest, right = false, grow = 1f, out = out, stroke = stroke,
+                    into = colorOsShape)
+                ColorOsPill.neighbourPath(rest, right = true, grow = 1f, out = out, stroke = stroke,
+                    into = colorOsShape)
+                showColorOsGlass(colorOsShape, rest)
+                colorOsHintsDrawn = key
+            }
+            val g = colorOsGlass
+            if (g != null && g.visibility == View.VISIBLE && view != null) {
+                g.alpha = colorOsHintsAlpha * view.alpha * view.transitionAlpha
+                val nx = view.nudgeX
+                val ny = view.nudgeY
+                if (g.translationX != colorOsGlassX + nx) g.translationX = colorOsGlassX + nx
+                if (g.translationY != colorOsGlassY + ny) g.translationY = colorOsGlassY + ny
+                val m = view.animationMatrix
+                if (m == null || m.isIdentity) {
+                    if (g.animationMatrix != null) g.setAnimationMatrix(null)
+                } else {
+                    // The pill's matrix is the host's conjugated into the pill's slot: back into
+                    // the host's, then into the glass's own slot.
+                    colorOsFollowMatrix.set(m)
+                    colorOsFollowMatrix.preTranslate(-view.left.toFloat(), -view.top.toFloat())
+                    colorOsFollowMatrix.postTranslate(view.left.toFloat(), view.top.toFloat())
+                    colorOsFollowMatrix.preTranslate(g.left.toFloat(), g.top.toFloat())
+                    colorOsFollowMatrix.postTranslate(-g.left.toFloat(), -g.top.toFloat())
+                    if (g.animationMatrix != colorOsFollowMatrix) g.setAnimationMatrix(colorOsFollowMatrix)
+                }
+            }
+        } else {
+            val g = colorOsGlass
+            if (g != null && g.visibility == View.VISIBLE) {
+                g.alpha = colorOsHintsAlpha * (view?.alpha ?: 1f) * (view?.transitionAlpha ?: 1f)
+                if (colorOsHintsAlpha <= 0.001f) {
+                    colorOsHintsDrawn = null
+                    hideColorOsHints()
+                }
             }
         }
     }
@@ -1506,6 +1526,7 @@ internal class MiniPlayerController(
 
     private fun hideColorOsHints() {
         colorOsHintsDrawn = null
+        colorOsHintsAlpha = 0f
         val g = colorOsGlass ?: return
         if (g.animationMatrix != null) g.setAnimationMatrix(null)
         if (g.visibility != View.GONE) {
@@ -2935,7 +2956,8 @@ internal class MiniPlayerController(
         val centerX = if (l != null && r != null) (l[0] + r[0]) / 2f else host.width / 2f
         val config = this.config
         val requestedWidth = dp(config.getDouble(MiniPlayerConfig.WIDTH).toFloat())
-        val height = dp(MiniPlayerConfig.visibleHeightDp(config.toString()))
+        val height = (dp(MiniPlayerConfig.visibleHeightDp(config.toString())) * rowStyleScale())
+            .roundToInt().coerceAtLeast(1)
         val centerY = clearOfFingerprint(rowCentreY(l, r, height), height, l, r)
         val beside = small && !stackedStyle()
         if ((l == null || r == null) && config.optBoolean(MiniPlayerConfig.ADAPTIVE_WIDTH)) {
@@ -3075,7 +3097,8 @@ internal class MiniPlayerController(
         if (!config.optBoolean(MiniPlayerConfig.FOD_LIFT, true)) return null
         val l = if (placesRow(left)) restCentre(left) else null
         val r = if (placesRow(right)) restCentre(right) else null
-        val height = dp(MiniPlayerConfig.visibleHeightDp(config.toString()))
+        val height = (dp(MiniPlayerConfig.visibleHeightDp(config.toString())) * rowStyleScale())
+            .roundToInt().coerceAtLeast(1)
         val natural = rowCentreY(l, r, height)
         val lifted = clearOfFingerprint(natural, height, l, r)
         if (lifted >= natural) return null
