@@ -551,6 +551,7 @@ internal class MiniCardMorph(
     private fun measure(): Boolean {
         if (!header.isAttachedToWindow || header.width <= 0 || header.height <= 0) return false
         cardContent = contentViews(header)
+        cardContentAlpha = cardContent.map { it.alpha }
         pieces.forEach { piece ->
             val n = piece.native
             piece.paired = n != null && n.isAttachedToWindow && n.visibility == View.VISIBLE
@@ -623,6 +624,12 @@ internal class MiniCardMorph(
         // out as it heads for the card, the card's coming in once the pill's glass leaves it.
         // In the card's own pixels, which the stack's transform and the morph's scale s shrink.
         val summaryBlurPx = ColorOsNotificationMotion.CONTENT_BLUR_DP * mini.resources.displayMetrics.density
+        val foldingSummary = summaryFace && !toNative
+        if (foldingSummary) {
+            cardContent.forEachIndexed { i, v -> if (i < cardContentAlpha.size)
+                v.alpha = cardContentAlpha[i] * ColorOsNotificationMotion.foldContentAlpha(c) }
+            cardContentFaded = true
+        }
         blurCard(if (summaryFace) summaryBlurPx * ColorOsNotificationMotion.blurRemaining(c) / max(s, 0.05f)
             else blurPx * style.cardBlurFactor(c, false, false, toNative, false) / max(s, 0.05f))
         mini.setMorphContentBlur(if (summaryFace)
@@ -779,6 +786,8 @@ internal class MiniCardMorph(
 
     /** The card's template: its content views, beside which its glass background is drawn. */
     private var cardContent: List<View> = emptyList()
+    private var cardContentAlpha: List<Float> = emptyList()
+    private var cardContentFaded = false
     /** The radius last written; none yet, so the first is always written. */
     private var cardBlurred = -1f
 
@@ -859,6 +868,10 @@ internal class MiniCardMorph(
         liftRelease()
         summaryBackdrop?.clear()
         clearBlur()
+        if (cardContentFaded) {
+            cardContent.forEachIndexed { i, v -> if (i < cardContentAlpha.size) v.alpha = cardContentAlpha[i] }
+            cardContentFaded = false
+        }
         pieces.forEach { piece ->
             if (piece.paired && piece.text) piece.native?.transitionAlpha = piece.nativeTransitionAlpha
         }
