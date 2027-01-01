@@ -165,6 +165,35 @@ public final class HyperLightBridge {
         return applyGlass(view, tuned());
     }
 
+    /**
+     * Applies HyperLight's complete glass sequence to {@code view} using the reference client's
+     * {@code applySystemGlass}, so when the link is ON this module's own recorded glass recipe is
+     * not drawn at all - HyperLight's parameters are the single glass on this view. The view is
+     * marked external-managed by applySystemGlass, keeping HyperLight's own hooks from rewriting
+     * it a second time.
+     */
+    public static boolean applyCompleteGlass(View view, int smallRaw, int bigRaw, int bgRaw) {
+        if (view == null || !active()) return false;
+        HyperLightSoftGlassClient client = sClient;
+        if (client == null) return false;
+        float[] params = tuned();
+        if (params == null) return false;
+        int[] ring = client.tuneGlassBlurRadius(smallRaw, bigRaw);
+        int bg = client.tuneBackgroundBlurRadius(bgRaw);
+        HyperLightSoftGlassClient.applySystemGlass(view, params, ring[0], ring[1], bg);
+        try {
+            // The tint belongs to the background blend colours, which applySystemGlass does not
+            // send (documented as the caller's responsibility).
+            int[] blend = client.tuneBlendColors(
+                    new int[]{client.getSnapshot().shadeBlendBionicsColor},
+                    HyperLightSoftGlassClient.Tint.NOTIFICATION);
+            Method m = View.class.getMethod("setMiBackgroundBlendColors", int[].class, float.class);
+            m.invoke(view, (Object) blend, 1.0f);
+        } catch (Throwable ignored) {
+        }
+        return true;
+    }
+
     /** The glass blur radii through HyperLight's percentage, unchanged while the link is off. */
     public static int[] tuneGlassBlur(int small, int big) {
         HyperLightSoftGlassClient client = sClient;

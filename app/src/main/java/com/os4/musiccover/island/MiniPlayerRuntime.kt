@@ -912,24 +912,22 @@ object MiniPlayerRuntime {
             }
         }
         runCatching {
-            if (blurOpened) {
-                // The OEM's own frame, as its rows take it: the islands wear a row's material.
-                val colours = IntArray(6) { args[4 + it] as Int }
-                blendMethod?.invoke(null, ctx, view, false, colours, false)
-                val params = args[10] as? FloatArray
-                // The AOD and its wake transition stay the OEM's per-frame arrays. When the
-                // HyperLight link is on, HyperLight's own hooks are the single writer of the
-                // glass (including its AOD transition); pushing our own arrays here on top of
-                // them stacked two recipes on one view and broke the dark-to-bright fade.
-                if (args[12] == true && params != null) glassMethod?.invoke(null, view, params)
-            } else {
-                val id = ctx.resources.getIdentifier("notification_media_fullaod_item_bg", "drawable",
-                    "com.android.systemui")
-                val bg = (if (id == 0) null else ctx.getDrawable(id)) as? GradientDrawable ?: return
-                bg.mutate()
-                bg.setColor(args[2] as Int)
-                view.background = bg
-                aodDimFlat = true
+            if (!HyperLightBridge.active()) {
+                if (blurOpened) {
+                    // The OEM's own frame, as its rows take it: the islands wear a row's material.
+                    val colours = IntArray(6) { args[4 + it] as Int }
+                    blendMethod?.invoke(null, ctx, view, false, colours, false)
+                    val params = args[10] as? FloatArray
+                    if (args[12] == true && params != null) glassMethod?.invoke(null, view, params)
+                } else {
+                    val id = ctx.resources.getIdentifier("notification_media_fullaod_item_bg", "drawable",
+                        "com.android.systemui")
+                    val bg = (if (id == 0) null else ctx.getDrawable(id)) as? GradientDrawable ?: return
+                    bg.mutate()
+                    bg.setColor(args[2] as Int)
+                    view.background = bg
+                    aodDimFlat = true
+                }
             }
         }
     }
@@ -986,9 +984,12 @@ object MiniPlayerRuntime {
             }
             if (view.isAttachedToWindow) {
                 if (!home) material(view, cl, view in notificationDressedViews)
-                // "home" leaves the view on the last dim frame (OEM's glass). With the link on,
-                // put the tuned HyperLight recipe back; with it off, leave the OEM frame alone.
-                else if (HyperLightBridge.active()) HyperLightBridge.applyGlass(view)
+                // "home" leaves the view on the last dim frame (OEM glass). With the link on,
+                // put HyperLight's complete glass back; with it off, leave the OEM frame alone.
+                else if (HyperLightBridge.active()) {
+                    val raw = hyperLightBlurBase[view]
+                    if (raw != null) HyperLightBridge.applyCompleteGlass(view, raw[0], raw[1], 100)
+                }
             } else {
                 // Out of its window now, dimmed while it was in: dressed again when it comes
                 // back, or it came back dark on a lit screen with nothing left to undo it.
@@ -2193,44 +2194,38 @@ object MiniPlayerRuntime {
                 res.getIdentifier(name, type, "com.android.systemui").also {
                     require(it != 0) { "no $type/$name" }
                 }
+            val hyperLightOn = HyperLightBridge.active()
+            val smallRaw = res.getDimensionPixelSize(id("dimen", "notification_glass_small_blur_max_radius"))
+            val bigRaw = res.getDimensionPixelSize(id("dimen", "notification_glass_big_blur_max_radius"))
             val util = Class.forName("com.android.systemui.statusbar.notification.utils.NotificationUtil",
                 false, classLoader)
-            (view.parent as? View)?.let { container -> run {
+            // With the HyperLight link ON, do not draw the module's own recorded glass recipe at
+            // all: that recipe plus HyperLight's parameters stacked two soft-glass layers on the
+            // same view, and the OEM AOD frame swapping to the HyperLight recipe was the dark-to-
+            // bright jump on wake. Only HyperLight's complete glass sequence is applied below.
+            if (!hyperLightOn) (view.parent as? View)?.let { container -> run {
                 // Blur mode 1, the notification container radius, and through the window.
                 util.getMethod("applyContainerViewBlur", Context::class.java, View::class.java,
                     Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
                     Boolean::class.javaPrimitiveType).invoke(null, ctx, container, 0, 0, false)
-                // The container's glass blur radii, through HyperLight's global percentage when
-                // the link is on (HyperLightBridge returns them untouched otherwise). The raw
-                // values are kept so reapplyHyperLight can re-scale them without compounding.
-                val smallRaw = res.getDimensionPixelSize(id("dimen", "notification_glass_small_blur_max_radius"))
-                val bigRaw = res.getDimensionPixelSize(id("dimen", "notification_glass_big_blur_max_radius"))
-                hyperLightBlurBase[view] = intArrayOf(smallRaw, bigRaw)
-                val ring = HyperLightBridge.tuneGlassBlur(smallRaw, bigRaw)
                 View::class.java.getMethod("setMiGlassBlurRadius", Int::class.javaPrimitiveType,
-                    Int::class.javaPrimitiveType).invoke(container, ring[0], ring[1])
+                    Int::class.javaPrimitiveType).invoke(container, smallRaw, bigRaw)
                 // No setMiBlurWinType here (#186). ElementSurfaceModel calls it on its own
                 // SurfaceControlViewHost window; the shade window keeps it for the window's
                 // whole life, and with it SurfaceFlinger drops the rounded corners of layers
                 // under the shade while ViewRootImpl sends an auxiliary transaction every frame.
                 if (notificationStyle) matchRowContainer(container)
             } }
-            val worn = IslandMaterial.replay(view, classLoader)
-            // One writer at a time. With the link ON, this module writes HyperLight's 42 slots
-            // and marks the view external-managed so HyperLight's hooks early-out (its own
-            // stack-based classifier does not admit our replayed OEM calls). With the link OFF,
-            // drop the tag and replay the module's OEM recipe. AOD frames stay the OEM's (see
-            // dimView) so the wake's dark-to-bright fade is not cut short by a static recipe.
-            if (HyperLightBridge.active()) {
-                HyperLightBridge.applyGlass(view)
-            } else {
-                HyperLightBridge.clearManaged(view)
-                IslandMaterial.replay(view, classLoader)
+            val worn = if (!hyperLightOn) IslandMaterial.replay(view, classLoader) else {
+                HyperLightBridge.markExternalManaged(view)
+                HyperLightBridge.applyCompleteGlass(view, smallRaw, bigRaw, 100)
+                "hyperlight"
             }
             dressedViews.add(view)
             noteDressing(view, worn, missed)
-            // Dressed in the AOD - a small island coming up there: dimmed as the rest are.
-            aodDimArgs?.let { run { dimView(view, it) } }
+            // Only the module's own recipe uses the OEM's per-frame AOD dim. With HyperLight on,
+            // HyperLight's glass is the single layer and must not be overwritten by OEM frames.
+            if (!hyperLightOn) aodDimArgs?.let { run { dimView(view, it) } }
         }.onFailure { error ->
             val cause = (error as? java.lang.reflect.InvocationTargetException)?.targetException ?: error
             if (!materialFailed) {
@@ -2245,8 +2240,8 @@ object MiniPlayerRuntime {
 
     /**
      * HyperLight's snapshot or the link's switch moved (main thread): put the new writer's
-     * recipe on the live pills. Going ON pushes HyperLight's tuned 42 slots and marks the views
-     * external-managed; going OFF clears the tag and replays the module's OEM recipe.
+     * recipe on the live pills. Going ON applies HyperLight's complete glass sequence and marks
+     * the views external-managed; going OFF clears the tag and replays the module's OEM recipe.
      */
     private fun reapplyHyperLight() {
         val live = dressedViews.toList()
@@ -2263,19 +2258,13 @@ object MiniPlayerRuntime {
         }
     }
 
-    /** One live pill against the current snapshot: the 42 slots and its container's blur radii. */
+    /** One live pill against the current snapshot: HyperLight's complete glass sequence. */
     private fun applyHyperLight(v: ImageView) {
-        // While an AOD run is on screen the OEM's per-frame arrays own the glass; the tuned
-        // recipe goes back on when the run settles at the lock screen.
+        // While an AOD run is on screen the OEM's per-frame arrays own the glass; the HyperLight
+        // glass goes back on when the run settles at the lock screen.
         if (aodDimArgs != null) return
-        HyperLightBridge.applyGlass(v)
         val raw = hyperLightBlurBase[v] ?: return
-        val container = v.parent as? View ?: return
-        val ring = HyperLightBridge.tuneGlassBlur(raw[0], raw[1])
-        runCatching {
-            View::class.java.getMethod("setMiGlassBlurRadius", Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType).invoke(container, ring[0], ring[1])
-        }.onFailure { Xp.log("MCMini: HyperLight blur radius not refreshed: $it") }
+        HyperLightBridge.applyCompleteGlass(v, raw[0], raw[1], 100)
     }
 
     // ---------------------------------------------------------------- the material log
