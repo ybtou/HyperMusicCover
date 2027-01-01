@@ -2345,6 +2345,7 @@ internal class MiniPlayerController(
         // The lead row's fold alpha is the stack's again, the pre-draw holding it off the row.
         spreadMotion.holdLeadThroughFold(null)
         spreadMotion.endLeadTail()
+        spreadMotion.stopOpenGuard()
         restoreHeader()
         shortcutDiscs.removeDiscs()
         LockIslands.removeListener(islandListener)

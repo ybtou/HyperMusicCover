@@ -119,6 +119,10 @@ internal object NumState {
             trace("hands up with the row going home: folded ($target -> $number)")
             return number
         }
+        // ColorOS: with one ordinary notification the open list and the pile rest at the same
+        // scroll, so a hands-up on the open spread would be rewritten to NUMBER here and hide
+        // every ordinary row behind the count (Enhanced's stackSwipedUp guard).
+        if (LockIslands.spreadingNow()) return null
         val stack = (Xp.callMethod(strategy("stackStrategy"), "calculateTargetYPosition", info) as Number).toFloat()
         if (kotlin.math.abs(stack - target) >= 1f && !pileAt(model, info, target)) return null
         val number = number()

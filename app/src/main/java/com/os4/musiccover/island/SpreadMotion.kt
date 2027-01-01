@@ -345,6 +345,7 @@ internal class SpreadMotion(
         views.player?.setInteractionsEnabled(false)
         // Every focus notification's row into the stack, out of sight till its morph takes it.
         LockIslands.setSpread(true)
+        if (!s.stacked) startOpenGuard()
         spreadTrace("spread asked ($why): " + describeSpread())
         MiniPlayerRuntime.noteTouch("spread ($why) items=${items.size} stack=${s.stackSeat}")
         Gen.unframe(spreadFrame)
@@ -410,8 +411,11 @@ internal class SpreadMotion(
         if (finger?.ended == true) s.finger = null
         val held = s.finger
         s.islandsY = NumState.scrollTo("NUMBER") ?: NumState.position() ?: 0
-        // As far as the stack really scrolls: aimed past it, the spread stood short of its end.
-        s.cardsY = NumState.listScroll() ?: s.islandsY
+        // ColorOS: scrollFor("LIST") unclamped - listScroll() clamps to maxScroll (239 vs LIST's
+        // 240 here), and landing 1px short left SystemUI reading STACK (the pile), hiding the
+        // ordinary cards. Stacked keeps listScroll() clamped as before.
+        s.cardsY = if (s.stacked) (NumState.listScroll() ?: s.islandsY)
+            else (NumState.scrollTo("LIST") ?: NumState.listScroll() ?: s.islandsY)
         startSpreadMorphs(s, toCards = true)
         s.phase = SPREAD_OPENING
         s.since = android.os.SystemClock.uptimeMillis()
@@ -419,8 +423,10 @@ internal class SpreadMotion(
         s.still = 0
         s.lastY = Int.MIN_VALUE
         // Under a finger the stack goes where it takes it (followFinger), from where it is now.
-        // ColorOS: no scroll of the stack's own - the spring in moveSpread moves it, frame by frame.
-        LockIslands.openStack("spread", scroll = held == null && s.stacked)
+        // On a tap open the stack is asked to LIST by SystemUI itself (goTo LIST): that takes
+        // SystemUI out of NUMBER (exitNumState) and runs its own row fades. Finger-driven stays
+        // on followFinger's scroll, as upstream.
+        LockIslands.openStack("spread", scroll = held == null)
         if (!s.stacked) s.ease = CoverMorphMotion().apply {
             value = s.progress
             velocity = 0f
@@ -648,6 +654,52 @@ internal class SpreadMotion(
         }
     }
 
+    // ---- ColorOS: keeping ordinary rows' content visible while the spread's list is out
+
+    private var openGuardView: View? = null
+
+    private val openGuardListener = ViewTreeObserver.OnPreDrawListener {
+        spread?.let { s -> if (!s.stacked) ensureOpenRowsVisible(s) }
+        true
+    }
+
+    private fun startOpenGuard() {
+        val stack = stackHost.notificationStack() ?: return
+        if (openGuardView === stack) return
+        stopOpenGuard()
+        Gen.preDraw(stack, openGuardListener)
+        openGuardView = stack
+    }
+
+    /** Stopped on every exit from the spread (endSpread and controller destroy). */
+    fun stopOpenGuard() {
+        openGuardView?.let { Gen.unpreDraw(it, openGuardListener) }
+        openGuardView = null
+    }
+
+    /**
+     * Ordinary notifications stay in the stack under ColorOS's nativeStack, so they are not
+     * SpreadItems with morphs. An interrupted setHideSensitive crossfade or an appear animation
+     * cut short by our scroll leaves their showing NotificationContentView at alpha 0 (the row
+     * itself is VISIBLE at alpha 1, numStateAlpha 1, so hideRow/showRow never saw it). Restore
+     * those only while the list is open or opening and not folded into NUMBER; morphing rows
+     * and media cards are left to their own owners.
+     */
+    private fun ensureOpenRowsVisible(s: Spread) {
+        if (s.phase != SPREAD_OPENING && s.phase != SPREAD_OPEN) return
+        if (NumState.inNumber == true || stackDragged() || s.finger?.ended == false) return
+        val stack = stackHost.notificationStack() ?: return
+        val morphing = HashSet<View>()
+        for (item in s.items) if (item.morph != null) item.native?.let(morphing::add)
+        for (i in 0 until stack.childCount) {
+            val row = stack.getChildAt(i)
+            if (!row.javaClass.name.contains("ExpandableNotificationRow")) continue
+            if (row in morphing || isMediaRowView(row)) continue
+            if (row.visibility != View.VISIBLE || row.alpha <= 0.05f || row.transitionAlpha <= 0.05f) continue
+            restoreRowContentAlpha(row)
+        }
+    }
+
     private fun fadeSeat(seat: Int, a: Float) {
         val v: View = when (seat) {
             SEAT_BIG -> views.player
@@ -700,6 +752,9 @@ internal class SpreadMotion(
         }
         applySpread(s, visibleSpreadProgress(s, p))
         followClock(s)
+        // ColorOS: the open list's ordinary rows can be left with content alpha 0 by an
+        // interrupted crossfade; hold them whole while the spread is out as the list.
+        if (!s.stacked && p > 0.6f) ensureOpenRowsVisible(s)
         if (y != s.lastY) spreadFrameLog(s, y, p)
         // Held by the finger, it rests where the finger does; the let-go sends it to an end.
         if (s.finger?.ended == false || s.collapseFinger?.ended == false) {
@@ -719,7 +774,7 @@ internal class SpreadMotion(
                 return
             }
             if (s.phase == SPREAD_OPENING && p >= 0.995f && s.progress >= 0.995f &&
-                NumState.state() == "LIST") {
+                NumState.state() == "LIST" && (s.stacked || s.ease?.atRest() != false)) {
                 finishOpen(s, y)
                 return
             }
@@ -759,8 +814,16 @@ internal class SpreadMotion(
         if (s.still < SPREAD_STILL_FRAMES) return
         val late = android.os.SystemClock.uptimeMillis() - s.since > SPREAD_GIVE_UP_MS
         when {
-            p >= 0.98f -> finishOpen(s, y)
+            p >= 0.98f && (s.stacked || NumState.state() == "LIST") -> finishOpen(s, y)
             p <= 0.02f -> endSpread(folded = true, why = "folded")
+            // ColorOS: the spring landed near the list but the stack still reads STACK (the
+            // pile) or NUMBER - hand it to SystemUI's own LIST scroll once rather than opening
+            // onto a pile (which hides the ordinary notifications).
+            !s.stacked && p >= 0.95f && !s.nudged -> {
+                s.nudged = true
+                s.still = 0
+                NumState.goTo("LIST", anim = true, why = "spread land list")
+            }
             // Pulled toward home and come to rest short of it: home, whichever end is nearer. Sent
             // to the nearer one, a pull let go at 0.57 was sent back out to the list (filmed
             // 2026-09-30).
@@ -932,7 +995,17 @@ internal class SpreadMotion(
         views.smallIsland?.alpha = if (views.stackedStyle()) MiniPlayerGeometry.STACK_BACK_ALPHA else 1f
         if (s.items.any { it.key == MUSIC_ISLAND }) rowHost.ensureNativeHeaderVisible()
         s.phase = SPREAD_OPEN
-        s.cardsY = y
+        // ColorOS: never settle an open spread onto the pile's scroll. If the stack did not
+        // reach LIST by itself, send it to SystemUI's own LIST scroll now.
+        val listTarget = NumState.scrollTo("LIST")
+        if (!s.stacked && NumState.state() != "LIST" && listTarget != null) {
+            NumState.goTo("LIST", anim = true, why = "spread open settle to LIST")
+            s.cardsY = listTarget
+            startOpenGuard()
+        } else {
+            s.cardsY = y
+            if (!s.stacked) startOpenGuard()
+        }
         s.still = 0
         s.lastInNumber = NumState.inNumber
         // A wake while it is open wakes to the list, not to the folded stack (watchOpen).
@@ -1001,7 +1074,9 @@ internal class SpreadMotion(
         // spread went home 10ms after it had opened (three super islands, the user, 2026-11-10).
         // Not read asleep or in the wake's window above, so the one before the doze stays the base.
         val inNumber = NumState.inNumber
-        val folded = s.lastInNumber == false && inNumber == true
+        // ColorOS: level, not edge (Enhanced's watchOpen): a stack already in NUMBER while the
+        // spread reads open folds the cards home instead of showing nothing.
+        val folded = if (s.stacked) s.lastInNumber == false && inNumber == true else inNumber == true
         s.lastInNumber = inNumber
         if (folded || listPulled() && toward > views.dp(SPREAD_PULL_DP)) {
             s.islandsY = islandsY
@@ -1043,6 +1118,7 @@ internal class SpreadMotion(
     fun endSpread(folded: Boolean, why: String) {
         val s = spread ?: return
         endLeadTail()
+        stopOpenGuard()
         spread = null
         Gen.unframe(spreadFrame)
         holdLeadThroughFold(null)
