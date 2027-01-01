@@ -206,6 +206,11 @@ public final class HyperLightBridge {
         if (view != null) view.setTag(HyperLightSoftGlassClient.VIEW_TAG_EXTERNAL_MANAGED, null);
     }
 
+    /** Marks the view external-managed so HyperLight's hooks early-out on it. */
+    public static void markExternalManaged(View view) {
+        if (view != null) HyperLightSoftGlassClient.markExternalManaged(view);
+    }
+
     private static Method setMiGlass() {
         Method m = sSetMiGlass;
         if (m != null || sMethodAsked) return m;
