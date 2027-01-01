@@ -78,7 +78,7 @@ object MiniPlayerConfig {
         HIDE_AOD_SHORTCUTS to true,
         NOTIFICATION_MATERIAL to true,
         MEDIA_COLLAPSED_DEFAULT to false,
-        GROUP_NOTIFICATIONS_BY_APP to false,
+        GROUP_NOTIFICATIONS_BY_APP to true,
         NORMALS_IN_STACK to true,
         STYLE to STYLE_ROW,
         PILL_STYLE to STYLE_HYPEROS,

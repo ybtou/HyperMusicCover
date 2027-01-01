@@ -127,6 +127,9 @@ internal class MiniCardMorph(
     private val saved = Saved(header)
     private val nativeRadius = landing.radius
     private val nativeArtRadius = landing.artRadius
+    /** ColorOS's notification list: the capsule is its first card and crosses whole faces. */
+    private val summaryFace = landing.summary && style === ColorOsPillMorph
+    private val summaryBackdrop = if (summaryFace) NotificationBackdropMorph() else null
     private val pieces = listOf(
         Piece(mini.artworkView, landing.art, text = false, art = true),
         Piece(mini.titleView, landing.title, text = true, art = false),
@@ -217,7 +220,7 @@ internal class MiniCardMorph(
     /** Lays out the first frame now, in the same pass as the switch, so no frame shows either end bare. */
     fun start(): Boolean {
         if (!measure()) return false
-        mini.beginMorph()
+        mini.beginMorph(backgroundFade = summaryFace)
         running = true
         startedAt = SystemClock.uptimeMillis()
         // Leaving the row for the pill: the row stands where it is for a moment, its own glass
@@ -604,6 +607,8 @@ internal class MiniCardMorph(
         clipW = header.width.toFloat()
         clipH = min(drawnHeight(), box.h / s)
         clipR = radius / s
+        summaryBackdrop?.apply(header, 0f, 0f, clipW, clipH, clipR,
+            ColorOsNotificationMotion.nativeIn(c))
         // Still leaving, not cut: the row is whole where it stands.
         if (lift >= 1f) {
             if (header.outlineProvider !== clipOutline) header.outlineProvider = clipOutline
@@ -611,20 +616,28 @@ internal class MiniCardMorph(
             header.invalidateOutline()
         }
         // Left by a cross-over, the row is gone for the rest of the way: the pill carries it.
-        if (lift >= 1f) header.transitionAlpha = if (liftAt != 0L) 0f else saved.transitionAlpha * style.nativeIn(c)
+        if (lift >= 1f) header.transitionAlpha = if (liftAt != 0L) 0f else saved.transitionAlpha *
+            (if (summaryFace) ColorOsNotificationMotion.nativeIn(c) else style.nativeIn(c))
 
         // Both ends' whole content in and out of focus, the glass of neither: the pill's going
         // out as it heads for the card, the card's coming in once the pill's glass leaves it.
         // In the card's own pixels, which the stack's transform and the morph's scale s shrink.
-        blurCard(blurPx * style.cardBlurFactor(c, false, false, toNative, false) / max(s, 0.05f))
-        mini.setMorphContentBlur(blurPx * if (holdMaterial) heldPillBlur(c)
-            else style.pillBlurFactor(c, false, false, toNative))
+        val summaryBlurPx = ColorOsNotificationMotion.CONTENT_BLUR_DP * mini.resources.displayMetrics.density
+        blurCard(if (summaryFace) summaryBlurPx * ColorOsNotificationMotion.blurRemaining(c) / max(s, 0.05f)
+            else blurPx * style.cardBlurFactor(c, false, false, toNative, false) / max(s, 0.05f))
+        mini.setMorphContentBlur(if (summaryFace)
+            summaryBlurPx * style.pillBlurFactor(style.faceProgress(c, true), false, false, toNative)
+            else blurPx * if (holdMaterial) heldPillBlur(c) else style.pillBlurFactor(c, false, false, toNative))
 
-        // The mini player's frame is the container itself; its material fades last.
+        // The mini player's frame is the container itself; its material fades last. The summary
+        // capsule's own frame carries the vendor backdrop blur; alpha on its material child does
+        // not lift that blur, so the whole capsule fades with its material (Enhanced).
+        val materialOut = if (summaryFace) ColorOsNotificationMotion.materialOut(c) else style.materialOut(c)
+        if (summaryFace || spreadLed) mini.alpha = materialOut
         boxDrawn = box
         radiusDrawn = radius
         traced("MC m.frame") {
-            mini.setMorphFrame(box, radius, if (holdMaterial) lift * materialHeld(c) else style.materialOut(c))
+            mini.setMorphFrame(box, radius, if (summaryFace) 1f else if (holdMaterial) lift * materialHeld(c) else materialOut)
         }
 
         // Its content: first scaled with the container, then onto the card's own elements. From
@@ -716,7 +729,10 @@ internal class MiniCardMorph(
             v.scaleY = ky
             v.translationX = tx - layoutX - ax * kx
             v.translationY = ty - layoutY - ay * ky
-            val asPill = if (piece.paired) handOver(c) else style.earlyOut(c)
+            val asPill = if (summaryFace) {
+                if (!toNative) 1f - ColorOsNotificationMotion.foldContentAlpha(c)
+                else ColorOsNotificationMotion.contentOut(c)
+            } else if (piece.paired) handOver(c) else style.earlyOut(c)
             // The blur is on the two ends' whole content (blurCard, setMorphContentBlur), not the
             // pieces: per piece (2d269db, 2026-09-26) the unpaired buttons, rings and pictures
             // showed sharp through it, and it was taken out.
@@ -775,7 +791,8 @@ internal class MiniCardMorph(
         if (!root.javaClass.name.contains("ExpandableNotificationRow")) return emptyList()
         val out = ArrayList<View>()
         fun walk(v: View, depth: Int) {
-            if (v.javaClass.name.contains("NotificationContentView")) {
+            if (v.javaClass.name.contains("NotificationContentView") ||
+                summaryFace && v.javaClass.name.contains("NotificationChildrenContainer")) {
                 out.add(v)
                 return
             }
@@ -840,6 +857,7 @@ internal class MiniCardMorph(
     /** The row given back to the stack as it was: untransformed, its outline, alpha and lines. */
     private fun releaseHeader() {
         liftRelease()
+        summaryBackdrop?.clear()
         clearBlur()
         pieces.forEach { piece ->
             if (piece.paired && piece.text) piece.native?.transitionAlpha = piece.nativeTransitionAlpha
@@ -855,6 +873,7 @@ internal class MiniCardMorph(
     private fun restoreMini() {
         mini.setContentAlpha(1f)
         mini.setMorphContentBlur(0f)
+        if (summaryFace) mini.alpha = 1f
         pieces.forEach { piece ->
             val v = piece.view
             v.scaleX = 1f

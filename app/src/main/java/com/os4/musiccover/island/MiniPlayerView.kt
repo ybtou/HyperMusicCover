@@ -849,9 +849,13 @@ internal class MiniPlayerView(context: Context) : FrameLayout(context) {
      */
     private var layoutOnly = false
 
-    fun beginMorph(layoutOnly: Boolean = false) {
+    /** ColorOS list lead: the whole capsule fades, its vendor backdrop blur included. */
+    private var backgroundFade = false
+
+    fun beginMorph(layoutOnly: Boolean = false, backgroundFade: Boolean = false) {
         if (morphing) return
         this.layoutOnly = layoutOnly
+        this.backgroundFade = backgroundFade
         // Over the media card for the morph - the card's layer is drawn after the pill's - and
         // back down among the lock screen when it ends. Z orders siblings without moving the
         // pill in its parent; the outline's shadow is switched off so the height casts none.
@@ -933,6 +937,10 @@ internal class MiniPlayerView(context: Context) : FrameLayout(context) {
             toggle2.translationX = 0f
         }
         layoutOnly = false
+        if (backgroundFade) {
+            alpha = 1f
+            backgroundFade = false
+        }
         // Given back at rest: no scale, stagger, alpha or blur left from whatever posed it.
         appearScale = 1f
         content.pivotX = 0f

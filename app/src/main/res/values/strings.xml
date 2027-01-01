@@ -295,7 +295,7 @@
     <string name="mini_coloros_full_size_summary">胶囊恢复 100% 原始大小，快捷按钮也相应放大</string>
     <string name="mini_style_stack">堆叠</string>
     <string name="mini_group_by_app">按应用合并普通通知</string>
-    <string name="mini_group_by_app_summary">堆叠时，同一应用的普通通知放在同一层；点击展开该应用的通知</string>
+    <string name="mini_group_by_app_summary">同一应用的普通通知合并为一个岛（ColorOS 胶囊下同样生效）；关闭后普通通知全部合并为一个岛</string>
     <string name="mini_media_collapsed">播放音乐时不自动展开封面</string>
     <string name="mini_media_collapsed_summary">播放时显示锁屏岛</string>
     <string name="mini_height">锁屏岛高度</string>

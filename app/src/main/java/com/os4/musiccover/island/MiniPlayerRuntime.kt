@@ -114,12 +114,17 @@ object MiniPlayerRuntime {
         // Enhanced's nativeStack = NumState.available: the module drives the system NUMBER fold
         // and hides its count, standing in as the stack island. normalsInStack stays true so
         // ordinary notifications are never handed through the old release/recapture path.
-        LockIslands.setColorOsStyle(MiniPlayerConfig.colorOs(config))
+        val colorOs = MiniPlayerConfig.colorOs(config)
+        LockIslands.setColorOsStyle(colorOs)
         val normalsInStack = config.optBoolean(MiniPlayerConfig.NORMALS_IN_STACK, true)
         LockIslands.setNormalsInStack(normalsInStack)
+        // ColorOS groups by app through the module's islands whenever the switch is on: the
+        // native stack fold would otherwise collect every app into one stack island. The stacked
+        // layout keeps its old opt-in conditions.
+        val grouping = colorOs || (!normalsInStack &&
+            config.optInt(MiniPlayerConfig.STYLE) == MiniPlayerConfig.STYLE_STACK)
         LockIslands.setGroupByApp(config.optBoolean(MiniPlayerConfig.ENABLED) &&
-            !normalsInStack &&
-            config.optInt(MiniPlayerConfig.STYLE) == MiniPlayerConfig.STYLE_STACK &&
+            grouping &&
             config.optBoolean(MiniPlayerConfig.GROUP_NOTIFICATIONS_BY_APP))
     }
 
@@ -2247,6 +2252,9 @@ object MiniPlayerRuntime {
             val hyperLightOn = HyperLightBridge.active()
             val smallRaw = res.getDimensionPixelSize(id("dimen", "notification_glass_small_blur_max_radius"))
             val bigRaw = res.getDimensionPixelSize(id("dimen", "notification_glass_big_blur_max_radius"))
+            // Kept for reapplyHyperLight / AOD settle: without the raw radii every snapshot or
+            // switch change silently skipped HyperLight, leaving the OEM recipe on the capsule.
+            hyperLightBlurBase[view] = intArrayOf(smallRaw, bigRaw)
             val util = Class.forName("com.android.systemui.statusbar.notification.utils.NotificationUtil",
                 false, classLoader)
             // With the HyperLight link ON, do not draw the module's own recorded glass recipe at
@@ -2267,6 +2275,10 @@ object MiniPlayerRuntime {
                 if (notificationStyle) matchRowContainer(container)
             } }
             val worn = if (!hyperLightOn) IslandMaterial.replay(view, classLoader) else {
+                // Drop any earlier OEM recipe (background / drawable) first: applySystemGlass
+                // only sets the glass parameters and would otherwise stack on the old layer.
+                view.setImageDrawable(null)
+                view.background = null
                 HyperLightBridge.markExternalManaged(view)
                 HyperLightBridge.applyCompleteGlass(view, smallRaw, bigRaw, 100)
                 "hyperlight"
@@ -2314,6 +2326,10 @@ object MiniPlayerRuntime {
         // glass goes back on when the run settles at the lock screen.
         if (aodDimArgs != null) return
         val raw = hyperLightBlurBase[v] ?: return
+        // A view dressed before the snapshot arrived still carries IslandMaterial's recipe.
+        v.setImageDrawable(null)
+        v.background = null
+        HyperLightBridge.markExternalManaged(v)
         HyperLightBridge.applyCompleteGlass(v, raw[0], raw[1], 100)
     }
 

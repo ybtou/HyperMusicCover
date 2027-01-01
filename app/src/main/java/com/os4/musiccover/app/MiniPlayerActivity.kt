@@ -182,8 +182,9 @@ internal fun MiniPlayerPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) 
                         // the same three conditions, so outside them a row here could not be moved
                         // and would not say why.
                         FoldUnder(
-                            !config.optBoolean(MiniPlayerConfig.NORMALS_IN_STACK, true) &&
-                                config.optInt(MiniPlayerConfig.STYLE) == MiniPlayerConfig.STYLE_STACK,
+                            MiniPlayerConfig.colorOs(config) ||
+                                (!config.optBoolean(MiniPlayerConfig.NORMALS_IN_STACK, true) &&
+                                    config.optInt(MiniPlayerConfig.STYLE) == MiniPlayerConfig.STYLE_STACK),
                             settled = ready,
                         ) {
                             SwitchPreference(title = stringResource(R.string.mini_group_by_app),

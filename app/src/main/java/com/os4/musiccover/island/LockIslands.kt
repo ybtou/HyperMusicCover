@@ -362,7 +362,7 @@ internal object LockIslands {
      * nativeStack = NumState.available). Normals must not be handed through the old
      * release/recapture path, which fought the system fold and left rows transparent.
      */
-    private val nativeStack: Boolean get() = NumState.available && colorOsStyle
+    private val nativeStack: Boolean get() = NumState.available && colorOsStyle && !groupByApp
 
     /** For the controller: the stack island opens as the stack's list (openStack), no flight. */
     fun foldsNatively(): Boolean = nativeStack
@@ -768,7 +768,7 @@ internal object LockIslands {
         val note = read(entry, redacted(filterObject, entry)) ?: return false
         // ColorOS's capsule collects ordinary notifications into the stack island (nativeStack),
         // so they are read even though normalsInStack keeps the old system-only path.
-        if (!note.focus && normalsInStack && !nativeStack) return false
+        if (!note.focus && normalsInStack && !nativeStack && !groupByApp) return false
         // Folded natively, an ordinary notification is read for the stack island and left in
         // the stack: the stack's own fold hides it.
         if (!note.focus && nativeStack) {
@@ -1047,14 +1047,14 @@ internal object LockIslands {
         // "N个通知" count was. The old path (normalsInStack) leaves them to the system entirely.
         val ordinary = when {
             nativeStack -> listOfNotNull(stack)
-            normalsInStack -> emptyList()
             groupByApp -> appGroupNotes.values.filter { it.key !in released }
+            normalsInStack -> emptyList()
             else -> listOfNotNull(stack)
         }
         // App-group islands replace the count too. The OEM may enter NUMBER during a
         // cancelled pull, even when nativeStack is off; don't leave its count over our cards.
         NumState.hideCount((nativeStack && (spreading || active && stackNote != null)) ||
-            !normalsInStack && (spreading || active && ordinary.isNotEmpty()))
+            (!nativeStack && (spreading || active && ordinary.isNotEmpty())))
         val next = (focusShown + ordinary).sortedWith(bigFirst)
         // Unchanged is the same reading (read() hands back the cached note): by key and time, a
         // stopwatch paused or resumed - its `when` the same - never reached the island.
