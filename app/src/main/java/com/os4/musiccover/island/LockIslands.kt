@@ -311,6 +311,17 @@ internal object LockIslands {
     private var appGroupMembers: Map<String, List<String>> = emptyMap()
     @Volatile private var groupByApp = false
 
+    /** The saved pill style, so nativeStack follows ColorOS without a second config channel. */
+    @Volatile private var colorOsStyle = false
+
+    @JvmStatic fun setColorOsStyle(on: Boolean) {
+        if (colorOsStyle == on) return
+        colorOsStyle = on
+        NumState.setFolding(nativeStack && active)
+        publish()
+        invalidate("pill style ${if (on) "ColorOS" else "HyperOS"}")
+    }
+
     /** Keep the native count for the default mode; app groups own their rows separately. */
     fun setGroupByApp(value: Boolean) {
         if (groupByApp == value) return
@@ -332,6 +343,7 @@ internal object LockIslands {
 
     /** Persisted by MiniPlayerConfig; the probe may override it until settings are reread. */
     @Volatile private var normalsInStack = true
+    @Volatile private var config = JSONObject()
 
     @JvmStatic fun setNormalsInStack(on: Boolean) {
         if (normalsInStack == on) return
@@ -346,16 +358,12 @@ internal object LockIslands {
     }
 
     /**
-     * The stack island folds the ordinary notifications ColorOS's way (NumState, 2026-09-30):
-     * their rows stay in the stack, the stack folded to its "N个通知" state hides them, and the
-     * island stands where that line was - shown while the stack is folded, gone while it is open
-     * as its list. Opening it is the stack scrolling to its list; closing it, back. None of the
-     * old way's taking rows out of the pipeline and giving them back (release/recapture), and
-     * none of its flights for these rows.
-     *
-     * Only with NumState's hooks in; without them, the old way.
+     * ColorOS's capsule folds ordinary notifications with the system's NUMBER state, hides the
+     * system's "N个通知" line and stands in its place as the stack island (Enhanced's
+     * nativeStack = NumState.available). Normals must not be handed through the old
+     * release/recapture path, which fought the system fold and left rows transparent.
      */
-    private val nativeStack get() = NumState.available && !groupByApp && !normalsInStack
+    private val nativeStack: Boolean get() = NumState.available && colorOsStyle
 
     /** For the controller: the stack island opens as the stack's list (openStack), no flight. */
     fun foldsNatively(): Boolean = nativeStack
@@ -759,7 +767,9 @@ internal object LockIslands {
         }
         lockedRun = true
         val note = read(entry, redacted(filterObject, entry)) ?: return false
-        if (!note.focus && normalsInStack) return false
+        // ColorOS's capsule collects ordinary notifications into the stack island (nativeStack),
+        // so they are read even though normalsInStack keeps the old system-only path.
+        if (!note.focus && normalsInStack && !nativeStack) return false
         // Folded natively, an ordinary notification is read for the stack island and left in
         // the stack: the stack's own fold hides it.
         if (!note.focus && nativeStack) {
@@ -1033,12 +1043,19 @@ internal object LockIslands {
     /** The islands put together from the last run: the focus ones and the stack island. */
     private fun publish() {
         val stack = stackNote?.takeIf { !stackOut }
-        val ordinary = if (normalsInStack) emptyList()
-            else if (groupByApp) appGroupNotes.values.filter { it.key !in released }
-            else listOfNotNull(stack)
+        // ColorOS's nativeStack (Enhanced's collectsOrdinary): ordinary notifications stay in the
+        // system stack, the fold hides them, and the stack island stands where the system's
+        // "N个通知" count was. The old path (normalsInStack) leaves them to the system entirely.
+        val ordinary = when {
+            nativeStack -> listOfNotNull(stack)
+            normalsInStack -> emptyList()
+            groupByApp -> appGroupNotes.values.filter { it.key !in released }
+            else -> listOfNotNull(stack)
+        }
         // App-group islands replace the count too. The OEM may enter NUMBER during a
         // cancelled pull, even when nativeStack is off; don't leave its count over our cards.
-        NumState.hideCount(!normalsInStack && (spreading || active && ordinary.isNotEmpty()))
+        NumState.hideCount((nativeStack && (spreading || active && stackNote != null)) ||
+            !normalsInStack && (spreading || active && ordinary.isNotEmpty()))
         val next = (focusShown + ordinary).sortedWith(bigFirst)
         // Unchanged is the same reading (read() hands back the cached note): by key and time, a
         // stopwatch paused or resumed - its `when` the same - never reached the island.

@@ -111,10 +111,10 @@ object MiniPlayerRuntime {
 
     private fun syncNotificationGrouping(context: Context) {
         val config = JSONObject(configJson(context))
-        // ColorOS's capsule folds ordinary notifications with the stack's own NUMBER state and
-        // shows them as the stack island (LockIslands.nativeStack). Forcing normalsInStack=false
-        // took them through release/recapture instead, so a manual fold used the system's own
-        // shrink and the rows came back transparent on the next expansion.
+        // Enhanced's nativeStack = NumState.available: the module drives the system NUMBER fold
+        // and hides its count, standing in as the stack island. normalsInStack stays true so
+        // ordinary notifications are never handed through the old release/recapture path.
+        LockIslands.setColorOsStyle(MiniPlayerConfig.colorOs(config))
         val normalsInStack = config.optBoolean(MiniPlayerConfig.NORMALS_IN_STACK, true)
         LockIslands.setNormalsInStack(normalsInStack)
         LockIslands.setGroupByApp(config.optBoolean(MiniPlayerConfig.ENABLED) &&

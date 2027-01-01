@@ -906,7 +906,7 @@ internal class MiniPlayerView(context: Context) : FrameLayout(context) {
         // layout is already at the new width: laid out there, the button jumped to where the
         // pill was going the moment it set off, and the pill caught up with it (2026-09-25).
         if (layoutOnly) {
-            val dx = (morphW - restWidth()).toFloat()
+            val dx = (morphW / appearScale - restWidth()).toFloat()
             if (toggle.translationX != dx) toggle.translationX = dx
             if (toggle2.translationX != dx) toggle2.translationX = dx
         }
@@ -933,6 +933,7 @@ internal class MiniPlayerView(context: Context) : FrameLayout(context) {
             toggle2.translationX = 0f
         }
         layoutOnly = false
+        appearScale = 1f
         artworkMorphRadius = Float.NaN
         slot.invalidateOutline()
         slot.alpha = if (artworkHidden) 0f else 1f
@@ -1043,6 +1044,21 @@ internal class MiniPlayerView(context: Context) : FrameLayout(context) {
     /** Its own glass's alpha in a morph, between frames (a fade running on its own clock). */
     fun setMaterialAlpha(alpha: Float) {
         if (morphing) materialLayer.alpha = alpha.coerceIn(0f, 1f)
+    }
+
+    /** The content's share of the frame while the pill pops in or out (setAppearScale). */
+    private var appearScale = 1f
+
+    /**
+     * The whole content at [scale] from its top left, in a frame resized to the same share of
+     * the pill: ColorOS's capsule popping in out of its own middle, scaled up from nothing.
+     */
+    fun setAppearScale(scale: Float) {
+        appearScale = scale.coerceAtLeast(0.01f)
+        content.pivotX = 0f
+        content.pivotY = 0f
+        content.scaleX = appearScale
+        content.scaleY = appearScale
     }
 
     fun setContentAlpha(alpha: Float) {

@@ -1940,7 +1940,13 @@ internal class MiniPlayerController(
             if (morph == null) it.endMorph()
             it.setContentAlpha(1f)
             it.setContentBlur(0f)
+            it.setContentScale(1f, 0f)
             it.setMaterialAlpha(1f)
+        }
+        swapMotion.ghostPill?.let {
+            it.setContentAlpha(1f)
+            it.setContentBlur(0f)
+            it.setContentScale(1f, 0f)
         }
         if (wasActive) {
             schedulePosition()
@@ -2939,6 +2945,8 @@ internal class MiniPlayerController(
         // the music (高德's navigation, islandProperty 1 against the music's 2) ahead of it, then
         // the music, then the rest in LockIslands' order. The music used to be first whatever
         // else there was, and the navigation had to be swiped to every time (the user, 2026-10-24).
+        val keysBefore = islandKeys.toList()
+        val orderBefore = islandOrder.toList()
         val (ahead, behind) = notes.partition { isFocusIsland(it.key) && takesPlace(MUSIC_ISLAND, it.key, big = true) }
         islandKeys = ahead.map { it.key } + (if (musicInRow) listOf(MUSIC_ISLAND) else emptyList()) +
             behind.map { it.key }
@@ -3004,13 +3012,19 @@ internal class MiniPlayerController(
             return
         }
         val lost = selectedIsland != null && selectedIsland !in islandKeys
-        var selected = selectedIsland?.takeIf { it in islandKeys } ?: islandKeys.first()
+        // ColorOS shows the newest capsule: an island that has just come into the row takes the
+        // capsule (Enhanced's colorOsUpdate/arrived), the old one popping out where it was.
+        val arrived = if (colorOs() && keysBefore.isNotEmpty() && !gooActive &&
+            player?.visibility == View.VISIBLE) {
+            islandKeys.firstOrNull { it !in keysBefore && it !in orderBefore }
+        } else null
+        var selected = arrived ?: selectedIsland?.takeIf { it in islandKeys } ?: islandKeys.first()
         // A focus island new to the row takes the big place from the one there when it outranks
         // it, as the super island's handleReplacedState gives it: the navigation started comes up
         // in the pill and the music goes into the small place. An ordinary notification never
         // does - each message would take the pill. Busy with another motion, it is tried again
         // on the next refresh.
-        val taker = if (lost || selectedIsland == null) null else fresh.firstOrNull {
+        val taker = if (lost || selectedIsland == null || arrived != null) null else fresh.firstOrNull {
             it != selected && it in islandKeys && isFocusIsland(it) && takesPlace(selected, it, big = true)
         }
         if (taker != null) {
@@ -3024,12 +3038,14 @@ internal class MiniPlayerController(
                 aloneFirst = null
                 MiniPlayerRuntime.noteTouch("island ${taker.takeLast(6)} takes the pill from ${oldBig.takeLast(6)}")
                 if (player?.visibility == View.VISIBLE) handler.post {
-                    if (swapMotion.swap == null && morph == null && selectedIsland == taker) {
-                        swapMotion.startSwap(oldBig, oldSmall, intoSmall = smallKey == oldBig)
+                    if (swapMotion.swap == null && morph == null && selectedIsland == taker && !gooActive) {
+                        swapMotion.startSwap(oldBig, oldSmall, intoSmall = smallKey == oldBig,
+                            popIn = colorOs())
                     }
                 }
             }
         }
+        val previousSelected = selectedIsland
         selectedIsland = selected
         // The notification in the pill went (dismissed, answered elsewhere): the next island
         // grows into the pill from its end, as one coming out of the stack does.
@@ -3038,7 +3054,19 @@ internal class MiniPlayerController(
         // frames=1), and it grows in as a new row instead.
         if (lost && player?.visibility == View.VISIBLE) {
             val oldSmall = smallKey
-            handler.post { if (swapMotion.swap == null && morph == null) swapMotion.startSwap(null, oldSmall) }
+            handler.post {
+                if (swapMotion.swap == null && morph == null && !gooActive) {
+                    swapMotion.startSwap(null, oldSmall, popIn = colorOs())
+                }
+            }
+        } else if (arrived != null && arrived != previousSelected && player?.visibility == View.VISIBLE) {
+            val oldBig = previousSelected
+            val oldSmall = smallKey
+            handler.post {
+                if (swapMotion.swap == null && morph == null && !gooActive) {
+                    swapMotion.startSwap(oldBig, oldSmall, popIn = colorOs(), popOut = colorOs())
+                }
+            }
         }
         val view = player ?: MiniPlayerView(context).also {
             player = it
