@@ -1157,9 +1157,10 @@ internal class StackHost(
  * INV when the row shows its public version).
  */
 internal fun restoreRowContentAlpha(row: View) {
+    val group = row as? android.view.ViewGroup ?: return
     var fixed = false
-    for (i in 0 until row.childCount) {
-        val child = row.getChildAt(i)
+    for (i in 0 until group.childCount) {
+        val child = group.getChildAt(i) ?: continue
         if (child.javaClass.name.contains("NotificationContentView") &&
             child.visibility == View.VISIBLE && child.alpha < 0.98f) {
             child.animate().cancel()

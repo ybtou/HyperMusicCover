@@ -196,7 +196,8 @@ object NumStateProbe {
             f("ext") { Xp.callMethod(row, "getExtAlpha") }
             f("nsa") { Xp.getObjectField(Xp.callMethod(row, "getInjector"), "numStateAlpha") }
             f("ca") {
-                (0 until row.childCount).map { row.getChildAt(it) }
+                val group = row as? android.view.ViewGroup
+                if (group == null) "" else (0 until group.childCount).map { group.getChildAt(it) }
                     .filter { it.javaClass.name.contains("NotificationContentView") }
                     .joinToString(",") { c -> (if (c.visibility == View.VISIBLE) "V" else "H") + "%.2f".format(c.alpha) }
             }
