@@ -14,6 +14,8 @@
 
 package com.os4.musiccover.hyperlight;
 
+import com.os4.musiccover.Gen;
+
 import android.app.Application;
 import android.content.ContentResolver;
 import android.content.Context;
@@ -24,7 +26,6 @@ import android.database.ContentObserver;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
-import android.os.Looper;
 import android.view.View;
 
 import java.lang.reflect.Method;
@@ -32,7 +33,6 @@ import java.util.Collections;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 public final class HyperLightSoftGlassClient {
 
@@ -262,12 +262,12 @@ public final class HyperLightSoftGlassClient {
     }
 
     private final Context appContext;
-    private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "HLSoftGlassClient");
-        t.setDaemon(true);
-        return t;
-    });
+    // Local adaptation: the module's own lifecycle ledger (Gen) owns the handler, the worker
+    // thread and the ContentObserver registration, so retirement clears them with everything
+    // else instead of leaving them to a class loader that is about to go.
+    private final Handler mainHandler = Gen.handler();
+    private final ExecutorService executor =
+            Gen.executor("HLSoftGlassClient", Thread.MIN_PRIORITY, true);
     private final OnSnapshotChangedListener listener;
     private final String clientProcess;
     private volatile String clientPackage = "";
@@ -480,7 +480,7 @@ public final class HyperLightSoftGlassClient {
                     refreshAsync();
                 }
             };
-            cr.registerContentObserver(NOTIFY_URI, false, observer);
+            Gen.observer(cr, NOTIFY_URI, false, observer);
         } catch (Throwable ignored) {
         }
         refreshAsync();
@@ -490,7 +490,9 @@ public final class HyperLightSoftGlassClient {
         started = false;
         if (observer != null) {
             try {
-                appContext.getContentResolver().unregisterContentObserver(observer);
+                // The counterpart of the registration Gen.observer made; Gen's sweep would
+                // unregister the same observer at retirement, this is only the early out.
+                appContext.getContentResolver().unregisterContentObserver(observer); // gen-ok
             } catch (Throwable ignored) {
             }
             observer = null;
