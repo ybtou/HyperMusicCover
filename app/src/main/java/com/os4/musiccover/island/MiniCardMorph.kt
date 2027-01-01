@@ -273,16 +273,18 @@ internal class MiniCardMorph(
     }
 
     /**
-     * Posed from outside at [progress], nudged nowhere: the whole row spreading out as the stack's
-     * own list and folding back, every island's morph on the stack's scroll (the controller's
-     * Spread). Started as dragged, so its own frame only keeps the far end live when nothing has
-     * posed it this frame.
+     * Posed from outside at [progress]: the whole row spreading out as the stack's own list and
+     * folding back, every island's morph on the spread's progress (the controller's Spread).
+     * [nudgePx] moves the whole container toward the card (negative: away from it) - ColorOS's
+     * rebound past either end, a vertical give that never stretches or shifts the frame
+     * sideways. Started as dragged, so its own frame only keeps the far end live when nothing
+     * has posed it this frame.
      */
-    fun led(progress: Float) {
+    fun led(progress: Float, nudgePx: Float = 0f) {
         if (!running) return
         motion.value = progress
         motion.velocity = 0f
-        nudge.value = 0f
+        nudge.value = nudgePx / NUDGE_UNIT
         nudge.velocity = 0f
         nudgeX.value = 0f
         nudgeX.velocity = 0f

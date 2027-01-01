@@ -50,8 +50,11 @@ internal class SpreadCollapseFinger(val startY: Float, val startProgress: Float,
      * Let go: from where the finger left it to [target], on the cards' own spring with the
      * finger's speed. Jumped straight to the end, a pull let go half way had the card in
      * the island (or back in the list) on the very next frame (#122, filmed 2026-11-04).
+     * Jelly's closed form is the CoverMorphMotion this used to be (same step, same at-rest
+     * bounds); ColorOS sets its damping (COLOROS_FOLD_DAMPING / COLOROS_SPREAD_DAMPING) so the
+     * release overshoots its end, stacked keeps the morph's 0.80.
      */
-    val motion = com.os4.musiccover.cover.CoverMorphMotion()
+    val motion = Jelly(Settings.SPRING.get(), 0.8f)
     var steppedAt = 0L
     fun progress(): Float = if (ended) motion.value
         else MiniPlayerStackGesture.collapseProgress(startProgress, y - startY, range)
@@ -62,7 +65,7 @@ internal class SpreadCollapseFinger(val startY: Float, val startProgress: Float,
         val now = android.os.SystemClock.uptimeMillis()
         val dt = if (steppedAt == 0L) 1f / 120f else ((now - steppedAt) / 1000f).coerceIn(0f, 0.05f)
         steppedAt = now
-        motion.step(dt, Settings.SPRING.get())
+        motion.step(dt)
     }
 }
 
