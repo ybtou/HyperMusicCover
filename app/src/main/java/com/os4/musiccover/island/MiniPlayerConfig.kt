@@ -25,6 +25,8 @@ object MiniPlayerConfig {
     const val NOTIFICATION_MATERIAL = "notificationMaterial"
     const val MEDIA_COLLAPSED_DEFAULT = "mediaCollapsedDefault"
     const val GROUP_NOTIFICATIONS_BY_APP = "groupNotificationsByApp"
+    /** One-time marker: configs saved before ColorOS exposed grouping get it enabled once. */
+    private const val GROUP_BY_APP_MIGRATED = "groupByAppMigrated"
     /** Ordinary notifications stay in the OEM list; focus notifications still become islands. */
     const val NORMALS_IN_STACK = "normalsInStack"
     const val STYLE = "style"
@@ -113,6 +115,7 @@ object MiniPlayerConfig {
      */
     @JvmStatic fun normalizedJson(raw: String?): String {
         val input = runCatching { JSONObject(raw.orEmpty()) }.getOrDefault(JSONObject())
+        val migrated = input.optBoolean(GROUP_BY_APP_MIGRATED, false)
         val out = JSONObject()
         defaults.forEach { (key, fallback) ->
             out.put(key, if (key == HEIGHT_RADIUS) {
@@ -125,14 +128,16 @@ object MiniPlayerConfig {
             } else if (key == PILL_STYLE) {
                 runCatching { input.getInt(key) }.getOrDefault(STYLE_HYPEROS)
                     .takeIf { it in STYLE_HYPEROS..STYLE_HARMONY } ?: STYLE_HYPEROS
+            } else if (key == GROUP_NOTIFICATIONS_BY_APP) {
+                if (!migrated) true else runCatching { input.getBoolean(key) }.getOrDefault(true)
             } else if (key == ENABLED || key == ADAPTIVE_WIDTH ||
-                key == MEDIA_COLLAPSED_DEFAULT ||
-                key == GROUP_NOTIFICATIONS_BY_APP || key in switches) {
+                key == MEDIA_COLLAPSED_DEFAULT || key in switches) {
                 runCatching { input.getBoolean(key) }.getOrDefault(fallback)
             } else {
                 fallback
             })
         }
+        out.put(GROUP_BY_APP_MIGRATED, true)
         return out.toString()
     }
 
