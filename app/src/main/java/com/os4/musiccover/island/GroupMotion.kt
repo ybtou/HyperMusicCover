@@ -218,7 +218,8 @@ internal class GroupMotion(
         }
         val next = MiniCardMorph(lead, native, toNative, rowHost.morphListener,
             restBox = if (g.musicSmall) { { views.smallBoxOnScreen() } } else null,
-            circle = g.musicSmall && !views.stackedStyle())
+            circle = g.musicSmall && !views.stackedStyle(),
+            style = MiniPlayerConfig.pillMorphStyle(lead.context))
         // The other island's row, if the stack has it laid out already: coming down it always
         // has; going up, only if the pull was seen coming (rowsAnticipated). Otherwise the music
         // sets out alone and the other island joins it the moment its row is there (groupFrame).
@@ -250,7 +251,8 @@ internal class GroupMotion(
         stackHost.showRow(row)
         val f = MiniCardMorph(view, row, fromIsland, followerListener, noteMorphMotion.rowLanding(row),
             restBox = if (g.otherSmall) { { views.smallBoxOnScreen() } } else null,
-            circle = g.otherSmall && !views.stackedStyle())
+            circle = g.otherSmall && !views.stackedStyle(),
+            style = MiniPlayerConfig.pillMorphStyle(view.context))
         if (!f.startDragging()) {
             if (g.otherSmall) runCatching { views.host.removeView(view) }
             stackHost.hideRow(row)

@@ -288,6 +288,9 @@
     <string name="mini_enabled_update_required">请在首页重启 SystemUI 后再修改设置</string>
     <string name="mini_style">锁屏岛排列方式</string>
     <string name="mini_style_row">并排</string>
+    <string name="mini_pill_style">锁屏岛外观</string>
+    <string name="mini_pill_style_hyperos">HyperOS 超级岛</string>
+    <string name="mini_pill_style_coloros">ColorOS 胶囊</string>
     <string name="mini_style_stack">堆叠</string>
     <string name="mini_group_by_app">按应用合并普通通知</string>
     <string name="mini_group_by_app_summary">堆叠时，同一应用的普通通知放在同一层；点击展开该应用的通知</string>

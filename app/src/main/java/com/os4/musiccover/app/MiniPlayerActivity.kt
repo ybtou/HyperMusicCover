@@ -110,6 +110,17 @@ internal fun MiniPlayerPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) 
                             enabled = ready,
                             onSelectedIndexChange = { push(MiniPlayerConfig.STYLE, it) },
                         )
+                        AppDropdownPreference(
+                            title = stringResource(R.string.mini_pill_style),
+                            items = listOf(stringResource(R.string.mini_pill_style_hyperos),
+                                stringResource(R.string.mini_pill_style_coloros)),
+                            selectedIndex = if (MiniPlayerConfig.colorOs(config)) 1 else 0,
+                            enabled = ready,
+                            onSelectedIndexChange = {
+                                push(MiniPlayerConfig.PILL_STYLE, if (it == 1)
+                                    MiniPlayerConfig.STYLE_COLOROS else MiniPlayerConfig.STYLE_HYPEROS)
+                            },
+                        )
                         // The height slider sizes the island and the shortcut discs together. The
                         // pill's width and artwork radius remain fixed.
                         ValueSlider(

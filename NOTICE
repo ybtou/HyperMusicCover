@@ -51,6 +51,14 @@ the AGPL-3.0. These files are not relicensed.
   project's glass frame follows come from that project's Miuix glass
   migration guide.
 
+GNU Affero General Public License, version 3 (AGPL-3.0-only headers)
+--------------------------------------------------------------------
+  HyperMusicCover-Enhanced (https://github.com/Lewewe/HyperMusicCover-Enhanced)
+  The ColorOS-style capsule geometry and the pill morph choreography
+  (ColorOsPill.kt, ColorOsPillMorph.kt, PillMorphStyle.kt, HyperOsPillMorph.kt,
+  HarmonyPillMorph.kt) are adapted from that project, Copyright (C) 2026 Lewewe,
+  under AGPL-3.0-only. Those files keep their original SPDX headers.
+
 Apache License, Version 2.0
 ---------------------------
 One-way compatible with the AGPL-3.0, so these files are distributed here as

@@ -67,6 +67,8 @@ internal class MiniCardMorph(
      * the way out at the end, on the way home at the start (#122, filmed at 87fps 2026-11-04).
      */
     private val holdMaterial: Boolean = false,
+    /** The pill's choreography; the engine is shared, the curves are the style's (PillMorphStyle). */
+    private val style: PillMorphStyle = HyperOsPillMorph,
 ) : Choreographer.FrameCallback {
     class Landing(val art: View?, val title: View?, val text: View?, val radius: Float, val artRadius: Float) {
         companion object {
@@ -551,12 +553,12 @@ internal class MiniCardMorph(
             nativeRaw.y - (header.translationY - liftStackTy) * ownScale, nativeRaw.w, nativeRaw.h)
         if (miniRest.w <= 0f || nativeRest.w <= 0f) return false
         val c = motion.value.coerceIn(0f, 1f)
-        val framed = containerFrame(miniRest, nativeRest, motion.value)
+        val framed = style.containerFrame(miniRest, nativeRest, motion.value)
         // The nudge moves the whole container toward the card (up from the pill, down from it).
         val towardNative = if (nativeRest.y <= miniRest.y) -1f else 1f
         val box = CoverMorphMotion.Box(framed.x + nudgeX.value * NUDGE_UNIT,
             framed.y + towardNative * nudge.value * NUDGE_UNIT, framed.w, framed.h)
-        val radius = lerp(miniRest.h / 2f, nativeRadius, c)
+        val radius = style.cornerRadius(miniRest.h / 2f, nativeRadius, c)
 
         // The card, at the container's width and cut to its height. s is in the card's own
         // pixels, before the stack's transform.
@@ -588,19 +590,20 @@ internal class MiniCardMorph(
             header.invalidateOutline()
         }
         // Left by a cross-over, the row is gone for the rest of the way: the pill carries it.
-        if (lift >= 1f) header.transitionAlpha = if (liftAt != 0L) 0f else saved.transitionAlpha * nativeIn(c)
+        if (lift >= 1f) header.transitionAlpha = if (liftAt != 0L) 0f else saved.transitionAlpha * style.nativeIn(c)
 
         // Both ends' whole content in and out of focus, the glass of neither: the pill's going
         // out as it heads for the card, the card's coming in once the pill's glass leaves it.
         // In the card's own pixels, which the stack's transform and the morph's scale s shrink.
-        blurCard(blurPx * (1f - cardFocus(c)) / max(s, 0.05f))
-        mini.setMorphContentBlur(blurPx * if (holdMaterial) heldPillBlur(c) else pillBlur(c))
+        blurCard(blurPx * style.cardBlurFactor(c, false, false, toNative, false) / max(s, 0.05f))
+        mini.setMorphContentBlur(blurPx * if (holdMaterial) heldPillBlur(c)
+            else style.pillBlurFactor(c, false, false, toNative))
 
         // The mini player's frame is the container itself; its material fades last.
         boxDrawn = box
         radiusDrawn = radius
         traced("MC m.frame") {
-            mini.setMorphFrame(box, radius, if (holdMaterial) lift * materialHeld(c) else materialOut(c))
+            mini.setMorphFrame(box, radius, if (holdMaterial) lift * materialHeld(c) else style.materialOut(c))
         }
 
         // Its content: first scaled with the container, then onto the card's own elements. From
@@ -611,7 +614,7 @@ internal class MiniCardMorph(
         val laidW = max(1, mini.layoutParams?.width ?: mini.width).toFloat()
         val round = roundness?.invoke()?.coerceIn(0f, 1f) ?: if (circle) 1f else 0f
         val m = lerp(box.w / miniRest.w, box.w / laidW, round)
-        val mix = pieceMix(c)
+        val mix = style.pieceMix(c)
         val bridged = listener.artBridged()
         android.os.Trace.beginSection("MC m.pieces")
         pieces.forEach { piece ->
@@ -628,7 +631,7 @@ internal class MiniCardMorph(
             if (round > 0f && piece.art) {
                 // The small island's picture: its share of the circle, in the middle of it -
                 // growing with the container's height as the circle becomes the row.
-                val side = box.h * CIRCLE_ICON_SHARE
+                val side = box.h * style.circleIconShare
                 kx = lerp(kx, side / max(1, v.width), round)
                 ky = lerp(ky, side / max(1, v.height), round)
                 tx = lerp(tx, (min(box.w, box.h) - side) / 2f, round)
@@ -652,7 +655,7 @@ internal class MiniCardMorph(
                     // Under the pill's line fading off it, the card's is whole well before the
                     // pill's is gone: two equal lines at a and 1 - a composite to 1 - a + a*a,
                     // and the time dipped to three quarters on every crossing (2026-09-26).
-                    n.transitionAlpha = piece.nativeTransitionAlpha * min(1f, NATIVE_TEXT_LEAD * (1f - handOver(c)))
+                    n.transitionAlpha = piece.nativeTransitionAlpha * min(1f, style.nativeTextLead * (1f - handOver(c)))
                     // The card's colour and words by the time the two lines meet: a focus row's
                     // grey under the pill's white, and a timer's two clocks a second apart,
                     // crossed over on every open and close - a flash each time (2026-09-26).
@@ -692,7 +695,7 @@ internal class MiniCardMorph(
             v.scaleY = ky
             v.translationX = tx - layoutX - ax * kx
             v.translationY = ty - layoutY - ay * ky
-            val asPill = if (piece.paired) handOver(c) else earlyOut(c)
+            val asPill = if (piece.paired) handOver(c) else style.earlyOut(c)
             // The blur is on the two ends' whole content (blurCard, setMorphContentBlur), not the
             // pieces: per piece (2d269db, 2026-09-26) the unpaired buttons, rings and pictures
             // showed sharp through it, and it was taken out.
@@ -701,7 +704,7 @@ internal class MiniCardMorph(
                 piece.art -> asPill
                 // Out of a circle, only the picture is there at first; the lines join it once
                 // the shape has room for them.
-                else -> lerp(asPill, if (piece.paired) circleIn(c) * handOver(c) else 0f, round)
+                else -> lerp(asPill, if (piece.paired) style.circleIn(c) * handOver(c) else 0f, round)
             }
             // Keep the subtitle's resting opacity, blending to the native line as it lands.
             v.alpha = fade * if (piece.text)
@@ -735,7 +738,7 @@ internal class MiniCardMorph(
     // ---------------------------------------------------------------- the ends' content blur
 
     /** ColorOS's capsule content blur (SystemUIPlugin u4.k / u4.b0: 9dp at its far end). */
-    private val blurPx = mini.resources.displayMetrics.density * BLUR_DP
+    private val blurPx = mini.resources.displayMetrics.density * style.blurDp
 
     /** The card's template: its content views, beside which its glass background is drawn. */
     private var cardContent: List<View> = emptyList()
@@ -770,7 +773,7 @@ internal class MiniCardMorph(
      * card went sharp, blurred, and sharp again (#122, 2026-11-04).
      */
     private fun handOver(c: Float): Float =
-        if (holdMaterial) materialHeld(c) else pairedOut(c)
+        if (holdMaterial) materialHeld(c) else style.pairedOut(c)
 
     /**
      * DECAL, not CLAMP: clamped, the edge pixels were stretched out to the content view's bounds
@@ -1073,6 +1076,18 @@ internal class MiniCardMorph(
 
         /** The card's comes into focus as the pill's glass leaves it, sharp once the pill has gone. */
         fun cardFocus(p: Float) = smooth(0.4f, 0.95f, p)
+
+        /** The card's content blur for a style: media cards stay sharp, rows fade on landing. */
+        fun cardBlurFactor(p: Float, media: Boolean, largeArtwork: Boolean, opening: Boolean,
+                           mediaPillTap: Boolean) =
+            if (!media) 1f - cardFocus(p)
+            else if (largeArtwork && opening && mediaPillTap) 1f else 0f
+
+        /** The pill's content blur for a style. */
+        fun pillBlurFactor(p: Float, media: Boolean, largeArtwork: Boolean, opening: Boolean) =
+            if (!media) pillBlur(p) else 0f
+
+        fun mediaFocusFade(p: Float) = 1f - smooth(0f, 1f, p)
 
         /**
          * The mini player's material leaves last and alone. Crossfading the two materials at

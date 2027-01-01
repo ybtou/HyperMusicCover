@@ -277,6 +277,9 @@
     <string name="mini_enabled_update_required">Restart SystemUI from the home page before changing these settings</string>
     <string name="mini_style">Island layout</string>
     <string name="mini_style_row">Side by side</string>
+    <string name="mini_pill_style">Island style</string>
+    <string name="mini_pill_style_hyperos">HyperOS super island</string>
+    <string name="mini_pill_style_coloros">ColorOS capsule</string>
     <string name="mini_style_stack">Stacked</string>
     <string name="mini_group_by_app">Group ordinary notifications by app</string>
     <string name="mini_group_by_app_summary">In stacked layout, ordinary notifications from the same app share one layer. Tap to expand that app’s notifications</string>

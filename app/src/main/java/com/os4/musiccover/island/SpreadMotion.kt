@@ -472,7 +472,8 @@ internal class SpreadMotion(
             val m = MiniCardMorph(view, native, toCards, spreadListener, noteMorphMotion.landingFor(item.key, native),
                 restBox = if (small) { { views.smallBoxOnScreen() } } else null,
                 circle = small && !s.stacked,
-                holdMaterial = item.lead && !s.stacked)
+                holdMaterial = item.lead && !s.stacked,
+                style = MiniPlayerConfig.pillMorphStyle(view.context))
             if (!m.startDragging()) {
                 if (small) views.recycleSmallView(view)
                 if (item.lead) {
