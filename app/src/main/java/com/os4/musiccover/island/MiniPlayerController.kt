@@ -140,6 +140,7 @@ internal class MiniPlayerController(
         }
         shortcutDiscs.updateDiscs()
         binding.lottiesFollowSight()
+        colorOsFollowHints()
         true
     } finally { android.os.Trace.endSection() } }
 
@@ -512,6 +513,8 @@ internal class MiniPlayerController(
     private fun canSwitchIsland(next: Boolean): Boolean {
         val keys = islandKeys
         if (keys.size < 2) return false
+        // ColorOS's capsule goes round: either direction reaches a neighbour from any island.
+        if (MiniPlayerConfig.colorOs(config)) return true
         val at = keys.indexOf(selectedIsland).coerceAtLeast(0)
         return if (next) at < keys.size - 1 else at > 0 || !firstAlone(keys, selectedIsland)
     }
@@ -530,7 +533,8 @@ internal class MiniPlayerController(
         val at = keys.indexOf(selectedIsland).coerceAtLeast(0)
         // At the first island the pill keeps it: to the left the second comes out beside it,
         // to the right the one beside it goes into hiding where it is and the pill widens.
-        val kept = if (next) firstAlone(keys, oldBig) else at == 0
+        val colorOs = MiniPlayerConfig.colorOs(config)
+        val kept = if (colorOs) false else if (next) firstAlone(keys, oldBig) else at == 0
         // The pill as the finger left it - narrowed, and leaning toward the small island - and
         // the small island as small as the pull had made it: the switch goes on from there.
         // From the rest frame, both jumped back first and the widening started with a hitch that
@@ -544,7 +548,8 @@ internal class MiniPlayerController(
             aloneFirst = if (next) null else keys[0]
         } else {
             aloneFirst = null
-            selectedIsland = keys[at + if (next) 1 else -1]
+            selectedIsland = if (colorOs) keys[(at + if (next) 1 else keys.size - 1) % keys.size]
+                else keys[at + if (next) 1 else -1]
         }
         refresh()
         // One goes into hiding and another comes out of it, as the super island's row does
@@ -634,6 +639,9 @@ internal class MiniPlayerController(
         // Anything else putting another island in the pill ends the first's being alone.
         if (aloneFirst != null && aloneFirst != selectedIsland) aloneFirst = null
         val key = when {
+            // ColorOS's capsule shows one island at a time: the neighbours are brackets, not a
+            // small island beside it (ColorOsPill, drawn by colorOsFollowHints).
+            MiniPlayerConfig.colorOs(config) -> null
             seated != null -> seated.small?.takeIf { it != selectedIsland && it in islandKeys }
             held != null && held != selectedIsland -> held
             keys.size < 2 -> null
@@ -1387,6 +1395,84 @@ internal class MiniPlayerController(
             if (stackedStyle()) MiniPlayerGeometry.STACK_BACK_ALPHA else 1f
     }
 
+    // ---- ColorOS capsule: the brackets beside it, one island at a time
+
+    /** The glass drawing the capsule's brackets (and, later, the liquid switch). */
+    private var colorOsGlass: GooGlass? = null
+    private val colorOsShape = android.graphics.Path()
+    private var colorOsHintsDrawn: List<Any>? = null
+
+    /**
+     * ColorOS's row stands a bracket either side of the capsule - the neighbours, folded away.
+     * Drawn as one GooGlass under the pill every pre-draw, keyed on the rest frame so an
+     * unchanged frame does not ask for another one. Hidden out of the ColorOS style, while a
+     * morph, swap or spread is on screen, or with fewer than two islands to swipe between.
+     */
+    private fun colorOsFollowHints() {
+        val view = player
+        val rest = view?.takeIf {
+            MiniPlayerConfig.colorOs(config) && islandKeys.size >= 2 &&
+                it.visibility == View.VISIBLE && !islandDragging &&
+                spreadMotion.spread == null && morph == null && swapMotion.swap == null &&
+                cardExchange.exchange == null
+        }?.restBoxOnScreen()
+        if (rest == null) {
+            hideColorOsHints()
+            return
+        }
+        val now = listOf(rest.x, rest.y, rest.w, rest.h, host.width, MiniPlayerRuntime.materialGeneration)
+        if (now != colorOsHintsDrawn) {
+            val out = dp(ColorOsPill.BRACKET_OUT_DP).toFloat()
+            val stroke = ColorOsPill.BRACKET_STROKE_DP * context.resources.displayMetrics.density
+            colorOsShape.reset()
+            ColorOsPill.neighbourPath(rest, right = false, grow = 1f, out = out, stroke = stroke,
+                into = colorOsShape)
+            ColorOsPill.neighbourPath(rest, right = true, grow = 1f, out = out, stroke = stroke,
+                into = colorOsShape)
+            showColorOsGlass(colorOsShape, rest)
+            colorOsHintsDrawn = now
+        }
+        val g = colorOsGlass
+        if (g != null && g.visibility == View.VISIBLE && view != null) {
+            val a = view.alpha * view.transitionAlpha
+            if (g.alpha != a) g.alpha = a
+        }
+    }
+
+    private fun showColorOsGlass(path: android.graphics.Path, rest: CoverMorphMotion.Box) {
+        var g = colorOsGlass
+        if (g == null) {
+            g = GooGlass(context)
+            colorOsGlass = g
+            val at = player?.let { host.indexOfChild(it) } ?: -1
+            host.addView(g, if (at >= 0) at else host.childCount, ViewGroup.LayoutParams(1, 1))
+            Gen.ownView(host, g)
+        }
+        val bandH = (rest.h * 2f).roundToInt().coerceAtLeast(1)
+        if (g.layoutParams.width != host.width || g.layoutParams.height != bandH) {
+            g.layoutParams = g.layoutParams.apply { width = host.width; height = bandH }
+            g.measure(View.MeasureSpec.makeMeasureSpec(host.width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(bandH, View.MeasureSpec.EXACTLY))
+            g.layout(g.left, g.top, g.left + host.width, g.top + bandH)
+        }
+        g.dress(MiniPlayerRuntime.materialGeneration) { MiniPlayerRuntime.material(it, loader) }
+        val xy = IntArray(2).also(host::getLocationOnScreen)
+        val bandTop = rest.cy() - bandH / 2f
+        g.translationX = -g.left.toFloat()
+        g.translationY = bandTop - xy[1] - g.top
+        g.setPath(path, xy[0].toFloat(), bandTop)
+        if (g.visibility != View.VISIBLE) g.visibility = View.VISIBLE
+    }
+
+    private fun hideColorOsHints() {
+        colorOsHintsDrawn = null
+        val g = colorOsGlass ?: return
+        if (g.visibility != View.GONE) {
+            g.clearShape()
+            g.visibility = View.GONE
+        }
+    }
+
     // ---- the finger on a row of islands
 
     private var islandDragging = false
@@ -1779,6 +1865,8 @@ internal class MiniPlayerController(
         LockIslands.stopFolding()
         removeSmallIsland()
         noteMorphMotion.dropFlight()
+        colorOsGlass?.let { runCatching { host.removeView(it) } }
+        colorOsGlass = null
         spareViews.forEach { runCatching { host.removeView(it) } }
         spareViews.clear()
         player?.let { runCatching { host.removeView(it) } }
