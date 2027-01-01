@@ -147,7 +147,7 @@ object MiniPlayerConfig {
         config.optInt(PILL_STYLE, STYLE_HYPEROS) == STYLE_COLOROS
 
     /** The pill's morph choreography for the saved config, read at the point a morph is made. */
-    @JvmStatic fun pillMorphStyle(context: android.content.Context): PillMorphStyle {
+    internal fun pillMorphStyle(context: android.content.Context): PillMorphStyle {
         val raw = fromPreferences(context.getSharedPreferences("hmc_mini",
             android.content.Context.MODE_PRIVATE))
         return PillMorphStyle.of(JSONObject(raw).optInt(PILL_STYLE, STYLE_HYPEROS))
