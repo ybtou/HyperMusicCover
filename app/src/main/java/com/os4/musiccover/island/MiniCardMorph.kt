@@ -69,8 +69,13 @@ internal class MiniCardMorph(
     private val holdMaterial: Boolean = false,
     /** The pill's choreography; the engine is shared, the curves are the style's (PillMorphStyle). */
     private val style: PillMorphStyle = HyperOsPillMorph,
+    /** The far end's own box when the stack's place is not yet the destination (ColorOS's first card). */
+    private val nativeBox: (() -> CoverMorphMotion.Box?)? = null,
+    /** The container's width at its top y: ColorOS's first card follows the list's guide, not a straight line. */
+    private val widthAtY: ((Float) -> Float)? = null,
 ) : Choreographer.FrameCallback {
-    class Landing(val art: View?, val title: View?, val text: View?, val radius: Float, val artRadius: Float) {
+    class Landing(val art: View?, val title: View?, val text: View?, val radius: Float, val artRadius: Float,
+                  val media: Boolean = false, val summary: Boolean = false) {
         companion object {
             fun mediaCard(header: View) = Landing(Main.miniPairArt(), Main.miniPairTitle(),
                 Main.miniPairArtist(), Main.miniPlayerCardRadius(header), Main.coverMorphThumbnailRadius())
@@ -280,17 +285,25 @@ internal class MiniCardMorph(
      * sideways. Started as dragged, so its own frame only keeps the far end live when nothing
      * has posed it this frame.
      */
-    fun led(progress: Float, nudgePx: Float = 0f) {
+    fun led(progress: Float, nudgePx: Float = 0f, nudgeXPx: Float = 0f) {
         if (!running) return
         motion.value = progress
         motion.velocity = 0f
         nudge.value = nudgePx / NUDGE_UNIT
         nudge.velocity = 0f
-        nudgeX.value = 0f
+        nudgeX.value = nudgeXPx / NUDGE_UNIT
         nudgeX.velocity = 0f
+        spreadLed = true
         ledAt = SystemClock.uptimeMillis()
         apply()
     }
+
+    /** Posed by led(): ColorOS's list first card, sooner corners and hand-over. */
+    private var spreadLed = false
+
+    /** The far end's rest top last posed, for the spread's trailing geometry; NaN before the first. */
+    private var nativeY = Float.NaN
+    fun nativeBoxY(): Int = if (nativeY.isNaN()) -1 else nativeY.toInt()
 
     /** Still running: not finished, by its own springs, a cancel, or the lock screen's guard. */
     val active: Boolean get() = running
@@ -553,14 +566,20 @@ internal class MiniCardMorph(
         val ownScale = nativeRaw.h / max(1, header.height)
         val nativeRest = if (liftOurTy.isNaN()) nativeRaw else CoverMorphMotion.Box(nativeRaw.x,
             nativeRaw.y - (header.translationY - liftStackTy) * ownScale, nativeRaw.w, nativeRaw.h)
+        nativeY = nativeRest.y
         if (miniRest.w <= 0f || nativeRest.w <= 0f) return false
         val c = motion.value.coerceIn(0f, 1f)
         val framed = style.containerFrame(miniRest, nativeRest, motion.value)
         // The nudge moves the whole container toward the card (up from the pill, down from it).
         val towardNative = if (nativeRest.y <= miniRest.y) -1f else 1f
-        val box = CoverMorphMotion.Box(framed.x + nudgeX.value * NUDGE_UNIT,
+        var box = CoverMorphMotion.Box(framed.x + nudgeX.value * NUDGE_UNIT,
             framed.y + towardNative * nudge.value * NUDGE_UNIT, framed.w, framed.h)
-        val radius = style.cornerRadius(miniRest.h / 2f, nativeRadius, c)
+        widthAtY?.invoke(box.y)?.takeIf { it.isFinite() && it > 0f }?.let { width ->
+            box = CoverMorphMotion.Box(box.cx() - width / 2f, box.y, width, box.h * width / box.w)
+        }
+        // ColorOS's list: the card's own corners within the first quarter of the lead's way.
+        val radius = style.cornerRadius(miniRest.h / 2f, nativeRadius,
+            if (spreadLed && style === ColorOsPillMorph) minOf(1f, c * 4f) else c)
 
         // The card, at the container's width and cut to its height. s is in the card's own
         // pixels, before the stack's transform.
@@ -858,6 +877,7 @@ internal class MiniCardMorph(
      */
     private fun headerRestBox(): CoverMorphMotion.Box? {
         if (!header.isAttachedToWindow || header.width <= 0 || header.height <= 0) return null
+        nativeBox?.invoke()?.let { return it }
         val origin = headerOrigin() ?: return null
         oemMatrix.set(header.matrix)
         corner[0] = 0f

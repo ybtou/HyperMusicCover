@@ -341,6 +341,8 @@ object MiniPlayerRuntime {
                 }
             }
         }.onFailure { Xp.w("MCMini: stacking bottom hook unavailable, cards may meet a lifted row: $it") }
+        runCatching { NativeNotificationMaterial.install(classLoader) }
+            .onFailure { Xp.w("MCMini: native notification material unavailable: $it") }
         MiniPlayerScene.install(classLoader)
         runCatching { installMaterial(classLoader) }.onFailure { Xp.w("MCMini: island material unavailable: $it") }
         runCatching { installAodDim(classLoader) }
@@ -1301,6 +1303,46 @@ object MiniPlayerRuntime {
 
     private var routed: WeakReference<MiniPlayerView>? = null
 
+    private var stackDownY = Float.NaN
+
+    /** The last finger on the lock screen's list: -1 went up, 1 down, past the slop; 0 not yet. */
+    private var stackSwipe = 0
+    var stackGesture = 0L
+        private set
+
+    /**
+     * A swipe up the list, never a pull toward the fold however the stack's scroll moves under
+     * it (Enhanced's stackSwipedUp).
+     */
+    val stackSwipedUp get() = stackSwipe < 0
+
+    /**
+     * The finger has gone down the list. A touch catching the list still scrolling reads as the
+     * stack's drag at once, before it moves either way: that folded a list swiped up.
+     */
+    val stackPulledDown get() = stackSwipe > 0
+
+    /**
+     * How far the finger now on the lock screen has gone down since it touched; 0 with none on
+     * it. From routeTouch, which sees every touch: the stack takes none over the empty lock
+     * screen above its pile.
+     */
+    var lockPull = 0f
+        private set
+
+    private fun noteStackSwipe(ev: MotionEvent, stack: View) {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { stackDownY = ev.rawY; stackSwipe = 0; stackGesture++ }
+            MotionEvent.ACTION_MOVE -> {
+                if (stackDownY.isNaN()) stackDownY = ev.rawY
+                val dy = ev.rawY - stackDownY
+                val slop = android.view.ViewConfiguration.get(stack.context).scaledTouchSlop
+                if (dy < -slop) stackSwipe = -1 else if (dy > slop) stackSwipe = 1
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> stackDownY = Float.NaN
+        }
+    }
+
     /**
      * Hands a whole gesture that starts on the pill to the pill and to nothing else. The pill's
      * own requestDisallowInterceptTouchEvent could not stop swipe-to-unlock, which the keyguard
@@ -1308,6 +1350,9 @@ object MiniPlayerRuntime {
      */
     @JvmStatic fun routeTouch(ev: MotionEvent): Boolean { android.os.Trace.beginSection("MC t.route"); try {
         val action = ev.actionMasked
+        // Native hands-up can fold the list inside dispatch, before onScrollTouch returns.
+        stackForProbe()?.let { noteStackSwipe(ev, it) }
+        lockPull = if (action == MotionEvent.ACTION_MOVE) ev.rawY - routedY else 0f
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) releasePress()
         if (action == MotionEvent.ACTION_DOWN) {
             routedX = ev.rawX

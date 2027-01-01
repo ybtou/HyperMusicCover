@@ -119,10 +119,19 @@ internal object NumState {
             trace("hands up with the row going home: folded ($target -> $number)")
             return number
         }
-        // ColorOS: with one ordinary notification the open list and the pile rest at the same
-        // scroll, so a hands-up on the open spread would be rewritten to NUMBER here and hide
-        // every ordinary row behind the count (Enhanced's stackSwipedUp guard).
-        if (LockIslands.spreadingNow()) return null
+        // ColorOS: a spread-out list takes the stack's hands-up by the finger that moves it.
+        // A swipe up is the list being opened, never a fold (Enhanced's stackSwipedUp guard):
+        // with one ordinary notification the list and the pile rest at the same scroll, so a
+        // hands-up on the open spread was rewritten to NUMBER here and hid every ordinary row
+        // behind the count. A finger pulling down (stackPulledDown) is the fold; no downward
+        // finger at all is not.
+        if (LockIslands.spreadingNow()) {
+            if (MiniPlayerRuntime.stackSwipedUp) {
+                trace("hands up on a swipe up: left open ($target)")
+                return null
+            }
+            if (!MiniPlayerRuntime.stackPulledDown) return null
+        }
         val stack = (Xp.callMethod(strategy("stackStrategy"), "calculateTargetYPosition", info) as Number).toFloat()
         if (kotlin.math.abs(stack - target) >= 1f && !pileAt(model, info, target)) return null
         val number = number()
@@ -209,6 +218,22 @@ internal object NumState {
     fun focusCount(): Int? = runCatching {
         val info = value(model() ?: return null, "getOnUpdateChildSampleStackInfo") ?: return null
         (Xp.getObjectField(info, "focusNotifCount") as Number).toInt()
+    }.getOrNull()
+
+    /** The native notification footer, in the same coordinates as the stack's target positions. */
+    fun bottomOnKeyguard(): Float? = runCatching {
+        val model = model() ?: return null
+        val info = value(model, "getOnUpdateChildSampleStackInfo") ?: return null
+        val event = Xp.callMethod(model, "notifStackStateToEvent", stateConst(model, "LIST"))
+        val status = Xp.callMethod(model, "getKeyguardStackStatusInfo", info, event)
+        (Xp.getObjectField(status, "notificationBottomOnKeyguard") as Number).toFloat()
+            .takeIf { it.isFinite() && it > 0f }
+    }.getOrNull()
+
+    /** The ordinary notifications the stack counts (its sample's normalNotifCount); null unread. */
+    fun normalCount(): Int? = runCatching {
+        val info = value(model() ?: return null, "getOnUpdateChildSampleStackInfo") ?: return null
+        (Xp.getObjectField(info, "normalNotifCount") as Number).toInt()
     }.getOrNull()
 
     /**

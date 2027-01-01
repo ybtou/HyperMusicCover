@@ -309,6 +309,9 @@ internal class Jelly(var response: Float, var damping: Float) {
     }
 
     fun atRest() = abs(value - target) < 0.001f && abs(velocity) < 0.012f
+
+    /** Near enough to be treated as resting: ColorOS's rear-card hand-off and its springs. */
+    fun nearRest(eps: Float = 0.004f) = abs(value - target) < eps && abs(velocity) < eps * 12f
 }
 
 /**
