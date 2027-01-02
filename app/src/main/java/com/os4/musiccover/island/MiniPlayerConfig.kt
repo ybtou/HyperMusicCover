@@ -72,7 +72,7 @@ object MiniPlayerConfig {
         NORMALS_IN_STACK, STATUS_AT_DATE, COLOROS_FULL_SIZE, COLOROS_FOOT_BLUR)
 
     private val defaults = linkedMapOf<String, Any>(
-        ENABLED to false,
+        ENABLED to true,
         WIDTH to 221f,
         HEIGHT_RADIUS to DEFAULT_HEIGHT_DP / 2f,
         ART_RADIUS to 12f,

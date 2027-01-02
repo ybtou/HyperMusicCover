@@ -32,6 +32,7 @@ class MiniPlayerConfigTest {
 
     @Test fun defaultLockScreenUsesColorOsCapsuleAndGroupedNotifications() {
         val saved = JSONObject(MiniPlayerConfig.defaultJson())
+        assertTrue(saved.getBoolean(MiniPlayerConfig.ENABLED))
         assertTrue(MiniPlayerConfig.colorOs(saved))
         assertTrue(saved.getBoolean(MiniPlayerConfig.GROUP_NOTIFICATIONS_BY_APP))
         assertTrue(saved.getBoolean(MiniPlayerConfig.NORMALS_IN_STACK))
