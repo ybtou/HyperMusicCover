@@ -30,6 +30,14 @@ class MiniPlayerConfigTest {
         assertTrue(updated.getBoolean(MiniPlayerConfig.NAV_KEEP_ON))
     }
 
+    @Test fun defaultLockScreenUsesColorOsCapsuleAndGroupedNotifications() {
+        val saved = JSONObject(MiniPlayerConfig.defaultJson())
+        assertTrue(saved.getBoolean(MiniPlayerConfig.ENABLED))
+        assertTrue(MiniPlayerConfig.colorOs(saved))
+        assertTrue(saved.getBoolean(MiniPlayerConfig.GROUP_NOTIFICATIONS_BY_APP))
+        assertTrue(saved.getBoolean(MiniPlayerConfig.NORMALS_IN_STACK))
+    }
+
     @Test fun malformedOrdinaryNotificationPreferenceFallsBackToTheSystemList() {
         val malformed = JSONObject().put(MiniPlayerConfig.NORMALS_IN_STACK, JSONObject())
         assertTrue(JSONObject(MiniPlayerConfig.normalizedJson(malformed.toString()))

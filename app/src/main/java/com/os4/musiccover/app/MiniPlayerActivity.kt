@@ -43,6 +43,7 @@ internal fun MiniPlayerPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) 
     val context = LocalContext.current
     var configText by remember { mutableStateOf(MiniPlayerConfig.defaultJson()) }
     var alive by remember { mutableStateOf(false) }
+    var hyperLight by remember { mutableStateOf(false) }
     var schema by remember { mutableIntStateOf(0) }
     val ready = alive && schema >= MiniPlayerConfig.SCHEMA_VERSION
     val config = remember(configText) { JSONObject(configText) }
@@ -59,6 +60,7 @@ internal fun MiniPlayerPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) 
         val reply = ModuleBridge.queryAlive(context)
         asked = true
         alive = reply.alive
+        hyperLight = reply.hyperLight
         schema = reply.miniConfigSchema
         if (reply.alive && reply.miniConfigSchema >= MiniPlayerConfig.SCHEMA_VERSION)
             configText = reply.miniConfig
@@ -101,13 +103,37 @@ internal fun MiniPlayerPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) 
                     SmallTitle(text = stringResource(R.string.mini_section_look))
                     AppCard(Modifier.nextCard()) {
                         AppDropdownPreference(
-                            title = stringResource(R.string.mini_style),
-                            items = listOf(stringResource(R.string.mini_style_row), stringResource(R.string.mini_style_stack)),
-                            selectedIndex = config.optInt(MiniPlayerConfig.STYLE, MiniPlayerConfig.STYLE_ROW)
-                                .coerceIn(MiniPlayerConfig.STYLE_ROW, MiniPlayerConfig.STYLE_STACK),
+                            title = stringResource(R.string.mini_pill_style),
+                            items = listOf(stringResource(R.string.mini_pill_style_hyperos),
+                                stringResource(R.string.mini_pill_style_coloros)),
+                            selectedIndex = if (MiniPlayerConfig.colorOs(config)) 1 else 0,
                             enabled = ready,
-                            onSelectedIndexChange = { push(MiniPlayerConfig.STYLE, it) },
+                            onSelectedIndexChange = {
+                                push(MiniPlayerConfig.PILL_STYLE, if (it == 1)
+                                    MiniPlayerConfig.STYLE_COLOROS else MiniPlayerConfig.STYLE_HYPEROS)
+                            },
                         )
+                        // ColorOS's capsule shows one island at a time, so the super island's
+                        // arrangement (side by side / stacked) does not apply: hidden and off.
+                        if (!MiniPlayerConfig.colorOs(config)) {
+                            AppDropdownPreference(
+                                title = stringResource(R.string.mini_style),
+                                items = listOf(stringResource(R.string.mini_style_row), stringResource(R.string.mini_style_stack)),
+                                selectedIndex = config.optInt(MiniPlayerConfig.STYLE, MiniPlayerConfig.STYLE_ROW)
+                                    .coerceIn(MiniPlayerConfig.STYLE_ROW, MiniPlayerConfig.STYLE_STACK),
+                                enabled = ready,
+                                onSelectedIndexChange = { push(MiniPlayerConfig.STYLE, it) },
+                            )
+                        }
+                        if (MiniPlayerConfig.colorOs(config)) {
+                            SwitchPreference(
+                                title = stringResource(R.string.mini_coloros_full_size),
+                                summary = stringResource(R.string.mini_coloros_full_size_summary),
+                                checked = config.optBoolean(MiniPlayerConfig.COLOROS_FULL_SIZE),
+                                enabled = ready,
+                                onCheckedChange = { push(MiniPlayerConfig.COLOROS_FULL_SIZE, it) },
+                            )
+                        }
                         // The height slider sizes the island and the shortcut discs together. The
                         // pill's width and artwork radius remain fixed.
                         ValueSlider(
@@ -131,6 +157,17 @@ internal fun MiniPlayerPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) 
                             checked = config.optBoolean(MiniPlayerConfig.ADAPTIVE_WIDTH),
                             enabled = ready,
                             onCheckedChange = { push(MiniPlayerConfig.ADAPTIVE_WIDTH, it) })
+                        // HyperLight SFG API (read-only): the pill's soft glass follows
+                        // HyperLight's sliders. Off by default; needs HyperLight there with its
+                        // own soft glass on - without it the switch changes nothing on screen.
+                        SwitchPreference(title = stringResource(R.string.mini_hyperlight),
+                            summary = stringResource(R.string.mini_hyperlight_summary),
+                            checked = hyperLight,
+                            enabled = ready,
+                            onCheckedChange = {
+                                hyperLight = it
+                                ModuleBridge.setHyperLight(context, it)
+                            })
                     }
                     SmallTitle(text = stringResource(R.string.mini_section_notifications))
                     AppCard(Modifier.nextCard()) {
@@ -145,8 +182,9 @@ internal fun MiniPlayerPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) 
                         // the same three conditions, so outside them a row here could not be moved
                         // and would not say why.
                         FoldUnder(
-                            !config.optBoolean(MiniPlayerConfig.NORMALS_IN_STACK, true) &&
-                                config.optInt(MiniPlayerConfig.STYLE) == MiniPlayerConfig.STYLE_STACK,
+                            MiniPlayerConfig.colorOs(config) ||
+                                (!config.optBoolean(MiniPlayerConfig.NORMALS_IN_STACK, true) &&
+                                    config.optInt(MiniPlayerConfig.STYLE) == MiniPlayerConfig.STYLE_STACK),
                             settled = ready,
                         ) {
                             SwitchPreference(title = stringResource(R.string.mini_group_by_app),

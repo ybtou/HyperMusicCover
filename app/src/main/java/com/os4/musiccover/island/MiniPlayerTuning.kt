@@ -274,6 +274,19 @@ internal const val CLOCK_FOLLOW_STEP = 0.002f
 /** A pull home let go hands its speed on at most this (progress a second), as a morph's does. */
 internal const val COLLAPSE_RELEASE_SPEED = 5f
 
+/**
+ * ColorOS spread rebound. The row runs on the media island's own response (Settings.SPRING),
+ * with the damping ColorOS's capsule-to-stack uses (bounce 0.25 = damping 0.75): 0.74 opening
+ * overshoots ~3.2% and 0.72 folding ~3.8% - a clear give back, not a bounce across the screen.
+ * Jelly's closed form divides by sqrt(1 - damping^2), so both stay well under 1.
+ */
+internal const val COLOROS_SPREAD_DAMPING = 0.74f
+
+internal const val COLOROS_FOLD_DAMPING = 0.72f
+
+/** How far a rebound may move a morph's container past its end, in dp (a give, not a journey). */
+internal const val SPREAD_REBOUND_MAX_DP = 10f
+
 /** Pulled home past this (from 1, the list), the let-go folds the row home: see spreadFolding. */
 internal const val SPREAD_FOLD_BELOW = 0.95f
 

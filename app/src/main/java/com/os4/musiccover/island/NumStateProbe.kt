@@ -48,6 +48,11 @@ object NumStateProbe {
                     i.getFloatExtra("s", 1f), i.getFloatExtra("a", 1f))
             }.getOrElse { "failed: $it" })
             "unlayer" -> sb.append(" || unlayer: ").append(runCatching { unlayer(stack) }.getOrElse { "failed: $it" })
+            "restore" -> sb.append(" || restore: ").append(runCatching {
+                var n = 0
+                for (row in rows(stack)) { restoreRowContentAlpha(row); n++ }
+                "$n rows"
+            }.getOrElse { "failed: $it" })
             "normals" -> {
                 val on = i.getBooleanExtra("on", true)
                 LockIslands.setNormalsInStack(on)
@@ -190,6 +195,12 @@ object NumStateProbe {
             f("ssy") { Xp.callMethod(row, "getSuperScaleY") }
             f("ext") { Xp.callMethod(row, "getExtAlpha") }
             f("nsa") { Xp.getObjectField(Xp.callMethod(row, "getInjector"), "numStateAlpha") }
+            f("ca") {
+                val group = row as? android.view.ViewGroup
+                if (group == null) "" else (0 until group.childCount).map { group.getChildAt(it) }
+                    .filter { it.javaClass.name.contains("NotificationContentView") }
+                    .joinToString(",") { c -> (if (c.visibility == View.VISIBLE) "V" else "H") + "%.2f".format(c.alpha) }
+            }
             f("layers") {
                 val map = Xp.getObjectField(layers(row), "folmeValueMap") as SparseArray<*>
                 (0 until map.size()).joinToString(",") { k ->

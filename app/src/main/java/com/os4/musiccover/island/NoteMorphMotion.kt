@@ -381,7 +381,8 @@ internal class NoteMorphMotion(
             }
         val next = MiniCardMorph(view, row, toRow, noteMorphListener(key), landing, restBox,
             circle = useFlight && home == HOME_SMALL && !views.stackedStyle(),
-            nativeDy = if (toRow) { { stackHost.settleDy(row, emptyList()) } } else null)
+            nativeDy = if (toRow) { { stackHost.settleDy(row, emptyList()) } } else null,
+            style = MiniPlayerConfig.pillMorphStyle(view.context))
         edits.morph = next
         noteDragMotion.noteSpan = noteDragMotion.noteDragSpan(row, useFlight && home == HOME_SMALL)
         val drag = noteDragMotion.noteDrag?.takeIf { it.key == key }

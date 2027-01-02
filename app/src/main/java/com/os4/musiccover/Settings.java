@@ -1149,6 +1149,15 @@ public final class Settings {
             .op("pickup", "card", Absent.IGNORE).absent(true)
             .file("card");
 
+    /**
+     * 音乐岛的柔光玻璃跟随 HyperLight（SFG API v1，只读快照）。默认关：HyperLight 不在、
+     * 或它自己的柔光玻璃关着时，什么也不做。开与关都让已经穿好衣服的 pill 重新算一遍。
+     */
+    public static final Bool HYPERLIGHT = new Bool(SettingSpec.HYPERLIGHT)
+            .op("hlglass", "on", Absent.TOGGLE)
+            .then(c -> com.os4.musiccover.hyperlight.HyperLightBridge.onSettingChanged())
+            .file("hlglass");
+
     // ---------------------------------------------------------------- the doors
 
     /** Every entry, in the table's order. */

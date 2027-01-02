@@ -1147,3 +1147,35 @@ internal class StackHost(
         return row ?: views.left.parent as? View
     }
 }
+
+/**
+ * A row whose own alpha is whole (1, transitionAlpha 1, numStateAlpha 1) but whose showing
+ * NotificationContentView was left at alpha 0 by an interrupted setHideSensitive crossfade or
+ * an unfinished appear animation draws nothing even in LIST. Restores the content layouts'
+ * alpha the way ExpandableNotificationRow.resetAllContentAlphas() does, cancelling only the
+ * child alpha animators that left them there. Skips hidden layouts (so mPrivateLayout stays
+ * INV when the row shows its public version).
+ */
+internal fun restoreRowContentAlpha(row: View) {
+    val group = row as? android.view.ViewGroup ?: return
+    var fixed = false
+    for (i in 0 until group.childCount) {
+        val child = group.getChildAt(i) ?: continue
+        if (child.javaClass.name.contains("NotificationContentView") &&
+            child.visibility == View.VISIBLE && child.alpha < 0.98f) {
+            child.animate().cancel()
+            child.alpha = 1f
+            fixed = true
+        }
+    }
+    if (fixed) runCatching { Xp.callMethod(row, "resetAllContentAlphas") }
+}
+
+/** A media notification's row (drawn by the header/cover, not an ordinary card in the spread). */
+internal fun isMediaRowView(row: View): Boolean {
+    if (row.javaClass.name.contains("MiuiMediaHeaderView")) return true
+    return runCatching {
+        val sbn = Xp.getObjectField(Xp.callMethod(row, "getEntry"), "mSbn") as? android.service.notification.StatusBarNotification
+        sbn?.notification?.extras?.containsKey(android.app.Notification.EXTRA_MEDIA_SESSION) == true
+    }.getOrDefault(false)
+}

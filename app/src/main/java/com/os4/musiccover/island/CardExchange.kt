@@ -379,7 +379,8 @@ internal class CardExchange(
             m.settleAt = native.translationY
             val morph = traced("MC x.upMorph") {
                 MiniCardMorph(view, native, true, moverListener(m), noteMorphMotion.landingFor(key, native),
-                    { moverEnd(m) }, !fromPill, nativeDy = { moverDy(x, m) }, roundness = { m.round.value })
+                    { moverEnd(m) }, !fromPill, nativeDy = { moverDy(x, m) }, roundness = { m.round.value },
+                    style = MiniPlayerConfig.pillMorphStyle(view.context))
             }
             m.morph = morph
             x.movers[key] = m
@@ -461,7 +462,8 @@ internal class CardExchange(
             aimEnd(m, outPlace, snap = true)
             val morph = traced("MC x.downMorph") {
                 MiniCardMorph(view, native, false, moverListener(m), noteMorphMotion.landingFor(out, native),
-                    { moverEnd(m) }, outPlace != LAND_PILL, nativeDy = { moverDy(x, m) }, roundness = { m.round.value })
+                    { moverEnd(m) }, outPlace != LAND_PILL, nativeDy = { moverDy(x, m) }, roundness = { m.round.value },
+                    style = MiniPlayerConfig.pillMorphStyle(view.context))
             }
             m.morph = morph
             x.movers[out] = m
