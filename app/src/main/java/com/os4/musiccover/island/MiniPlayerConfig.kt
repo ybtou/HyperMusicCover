@@ -83,7 +83,7 @@ object MiniPlayerConfig {
         GROUP_NOTIFICATIONS_BY_APP to true,
         NORMALS_IN_STACK to true,
         STYLE to STYLE_ROW,
-        PILL_STYLE to STYLE_HYPEROS,
+        PILL_STYLE to STYLE_COLOROS,
         COLOROS_FULL_SIZE to false,
         COLOROS_FOOT_BLUR to true,
         NAV_KEEP_ON to false,
@@ -126,8 +126,8 @@ object MiniPlayerConfig {
                 runCatching { input.getInt(key) }.getOrDefault(STYLE_ROW)
                     .takeIf { it == STYLE_ROW || it == STYLE_STACK } ?: STYLE_ROW
             } else if (key == PILL_STYLE) {
-                runCatching { input.getInt(key) }.getOrDefault(STYLE_HYPEROS)
-                    .takeIf { it in STYLE_HYPEROS..STYLE_HARMONY } ?: STYLE_HYPEROS
+                runCatching { input.getInt(key) }.getOrDefault(STYLE_COLOROS)
+                    .takeIf { it in STYLE_HYPEROS..STYLE_HARMONY } ?: STYLE_COLOROS
             } else if (key == GROUP_NOTIFICATIONS_BY_APP) {
                 if (!migrated) true else runCatching { input.getBoolean(key) }.getOrDefault(true)
             } else if (key == ENABLED || key == ADAPTIVE_WIDTH ||
