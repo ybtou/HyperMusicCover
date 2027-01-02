@@ -59,9 +59,15 @@ internal class SwapMotion(
          * gaining a small island beside it, or losing it (switchIsland). Its content stays.
          */
         val pillKept: Boolean = false,
+        /**
+         * ColorOS: the island leaving the capsule went to its card and the next takes the capsule
+         * as a notification comes in - out of the capsule's own middle, scaled up, faded and
+         * blurred in (applyPopIn) - not grown out of a circle at its left end.
+         */
+        val popIn: Boolean = false,
     ) {
         /** The pill's frame: CHANGE_EASE out of the small island, APPEAR_EASE out of the middle. */
-        val spring = (if (kind == SWAP_PREV && !pillKept) Jelly(APPEAR_RESPONSE, APPEAR_DAMPING)
+        val spring = (if ((kind == SWAP_PREV || popIn) && !pillKept) Jelly(APPEAR_RESPONSE, APPEAR_DAMPING)
             else Jelly(SWAP_RESPONSE, SWAP_DAMPING)).apply { value = 0f; target = 1f }
         /** The small island's part: CHANGE_EASE forming out of the pill, APPEAR_EASE emerging. */
         val small = (if (smallMode == SMALL_EMERGE) Jelly(APPEAR_RESPONSE, APPEAR_DAMPING)
@@ -86,6 +92,15 @@ internal class SwapMotion(
         var discFromSide = 0f
         var started = 0L
         var last = 0L
+
+        /** ColorOS: the old big island's stand-in going the way popIn brings one in, backwards. */
+        var poppingOut = false
+
+        /** How far popIn would be at this point of the way out: its path played backwards. */
+        fun popOutAt(now: Long): Float {
+            val i = ((now - started) * POP_PATH_HZ / 1000L).toInt()
+            return POP_IN_PATH[(POP_IN_PATH.size - 1 - i).coerceAtLeast(0)]
+        }
 
         fun step(dt: Float, now: Long) {
             spring.step(dt)
@@ -138,7 +153,11 @@ internal class SwapMotion(
                           /** The small island going into hiding starts at this width (0: whole). */
                           smallFromSide: Float = 0f,
                           /** The finger's speed let go, px/s: the pill's frame starts at it. */
-                          flingPx: Float = 0f) {
+                          flingPx: Float = 0f,
+                          /** ColorOS: the next island takes the capsule as a notification comes in. */
+                          popIn: Boolean = false,
+                          /** ColorOS: the old big island has nowhere on screen to go, so it pops out where it is. */
+                          popOut: Boolean = false) {
         val view = views.player ?: return
         // A switch cut short goes on from what it was drawing, at its speed - the super island's
         // folme.to from the current value and velocity. Restarted from rest, the pill lost its
@@ -212,7 +231,7 @@ internal class SwapMotion(
             rowState.smallKey != oldSmall -> if (kind == SWAP_NEXT) SMALL_EMERGE else SMALL_POP
             else -> SMALL_KEPT
         }
-        val s = Swap(from, rest, mode, kind, holdPill, pillKept)
+        val s = Swap(if (popIn) rest else from, rest, mode, kind, holdPill, pillKept, popIn)
         s.started = android.os.SystemClock.uptimeMillis()
         fromVel?.let { s.spring.velocity = springVelocity(it, from, rest) }
         if (kind == SWAP_STACK && flingPx > 0f) {
@@ -258,6 +277,12 @@ internal class SwapMotion(
             s.ghostKey = oldBig
             // Two buttons in the big island: it had them if it was alone there.
             s.ghostSecond = if (oldSmall == null) 1f else 0f
+        }
+        // Gone in a frame as the card was pulled down or the list folded.
+        if (popOut && !s.ghost && !s.ghostSmall && oldBig != null && oldBig != rowState.selectedIsland &&
+            oldRest != null && startGhost(oldBig, oldRest)) {
+            s.ghostFrom = oldRest
+            s.poppingOut = true
         }
         // The old small island into hiding (SmallIslandToHidden): a stand-in of it, where it is.
         // Also when the island leaving the pill takes the small place from it: with three
@@ -317,6 +342,24 @@ internal class SwapMotion(
 
     private fun swapBlurPx() = views.dp(SWAP_BLUR_DP).toFloat()
 
+    /**
+     * A notification's way into the capsule (Swap.popIn): the capsule as it comes up out of
+     * nothing (applyAppear), scaled from its own middle, faded and blurred in. Faded as a whole
+     * view, as there: the HyperOS backdrop blur ignores the glass layer's own alpha.
+     */
+    private fun applyPopIn(view: MiniPlayerView, rest: CoverMorphMotion.Box, spring: Float) {
+        val p = spring.coerceIn(0f, 1.2f)
+        val scale = POP_APPEAR_SCALE + (1f - POP_APPEAR_SCALE) * p
+        val w = rest.w * scale
+        val h = rest.h * scale
+        val a = MiniCardMorph.smooth(POP_APPEAR_FADE_FROM, 1f, p)
+        view.alpha = a
+        view.setAppearScale(scale)
+        view.setMorphFrame(CoverMorphMotion.Box(rest.cx() - w / 2f, rest.cy() - h / 2f, w, h), h / 2f, a)
+        view.setContentAlpha(a)
+        view.setContentBlur((1f - a) * views.dp(POP_APPEAR_BLUR_DP).toFloat())
+    }
+
     private fun applySwap(s: Swap) {
         val view = views.player ?: return
         if (s.kind == SWAP_STACK) {
@@ -337,6 +380,8 @@ internal class SwapMotion(
         } else if (s.pillKept) {
             view.setMorphFrame(box, box.h / 2f, 1f)
             view.setContentAlpha(1f)
+        } else if (s.popIn) {
+            applyPopIn(view, s.pillTo, p)
         } else if (s.kind == SWAP_PREV || views.stackedStyle()) {
             view.setMorphFrame(box, box.h / 2f, 1f)
             // Out of the middle: the content comes into focus as it arrives.
@@ -453,6 +498,10 @@ internal class SwapMotion(
             it.setContentAlpha(1f)
             it.setContentBlur(0f)
             if (s.kind == SWAP_STACK) it.alpha = 1f
+            if (s.popIn) {
+                it.setAppearScale(1f)
+                it.alpha = 1f
+            }
         }
         if (!keepGhosts) endGhosts()
         if (smallDx != 0f) {
@@ -490,6 +539,12 @@ internal class SwapMotion(
         val pill = views.player?.let { views.host.indexOfChild(it) }?.takeIf { it >= 0 }
         return small ?: pill ?: views.lockScreenLayerIndex()
     }
+
+    /** ColorOS's goo switch: a stand-in for the island leaving the capsule. */
+    internal fun startGhostForGoo(key: String, from: CoverMorphMotion.Box): Boolean = startGhost(key, from)
+
+    /** ColorOS's goo switch: put the stand-ins away. */
+    internal fun endGhostsForGoo() = endGhosts()
 
     private fun startGhost(key: String, from: CoverMorphMotion.Box): Boolean {
         val view = ghostPill ?: MiniPlayerView(views.context).also {
@@ -544,6 +599,11 @@ internal class SwapMotion(
     }
 
     private fun applyGhost(s: Swap) {
+        if (s.poppingOut) {
+            val view = ghostPill ?: return
+            applyPopIn(view, s.ghostFrom ?: return, s.popOutAt(android.os.SystemClock.uptimeMillis()))
+            return
+        }
         if (s.ghostSmall) {
             // BigIslandToSmallIsland, on CHANGE_EASE: the island's own pill shrinks into the
             // small island's circle, its lines going first and its picture staying.
@@ -633,4 +693,23 @@ internal class SwapMotion(
         }
         ghostDisc?.visibility = View.GONE
     }
+}
+
+/** popIn's spring from 0 to rest, sampled at [POP_PATH_HZ]: backwards, an island popping out. */
+private const val POP_PATH_HZ = 120
+
+/** ColorOS popIn: the capsule grows from this share of its size, blurred by this many dp. */
+private const val POP_APPEAR_SCALE = 0.6f
+private const val POP_APPEAR_BLUR_DP = 8f
+private const val POP_APPEAR_FADE_FROM = 0.25f
+
+private val POP_IN_PATH: FloatArray by lazy {
+    val j = Jelly(APPEAR_RESPONSE, APPEAR_DAMPING).apply { value = 0f; target = 1f }
+    val path = ArrayList<Float>()
+    while (j.value < 1f && path.size < POP_PATH_HZ * 3) {
+        path += j.value
+        j.step(1f / POP_PATH_HZ)
+    }
+    path += 1f
+    path.toFloatArray()
 }

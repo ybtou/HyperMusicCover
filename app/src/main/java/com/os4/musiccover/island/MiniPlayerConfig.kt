@@ -25,11 +25,31 @@ object MiniPlayerConfig {
     const val NOTIFICATION_MATERIAL = "notificationMaterial"
     const val MEDIA_COLLAPSED_DEFAULT = "mediaCollapsedDefault"
     const val GROUP_NOTIFICATIONS_BY_APP = "groupNotificationsByApp"
+    /** One-time marker: configs saved before ColorOS exposed grouping get it enabled once. */
+    private const val GROUP_BY_APP_MIGRATED = "groupByAppMigrated"
     /** Ordinary notifications stay in the OEM list; focus notifications still become islands. */
     const val NORMALS_IN_STACK = "normalsInStack"
     const val STYLE = "style"
     const val STYLE_ROW = 0
     const val STYLE_STACK = 1
+    /**
+     * The pill's own look, independent of [STYLE]'s row/stack layout: the super island the
+     * module has always drawn, or ColorOS's capsule (one island at a time, swiped between -
+     * ColorOsPill). Default HyperOS so an existing config keeps its look.
+     */
+    const val PILL_STYLE = "pillStyle"
+    const val STYLE_HYPEROS = 0
+    const val STYLE_COLOROS = 1
+    const val STYLE_HARMONY = 2
+
+    /**
+     * ColorOS's capsule at its full size: the capsule and the two shortcut buttons back at
+     * 100% (the default ColorOS row runs them at 80%).
+     */
+    const val COLOROS_FULL_SIZE = "colorOsFullSize"
+
+    /** ColorOS's wallpaper blur toward the screen's foot, under the capsule (default on). */
+    const val COLOROS_FOOT_BLUR = "colorOsFootBlur"
     const val MIN_HEIGHT_DP = 48f
     const val MAX_HEIGHT_DP = 72f
     const val DEFAULT_HEIGHT_DP = 54f
@@ -49,7 +69,7 @@ object MiniPlayerConfig {
     const val FOD_LIFT = "fodLift"
 
     private val switches = setOf(ENABLED, ADAPTIVE_WIDTH, NAV_KEEP_ON, FOD_LIFT,
-        NORMALS_IN_STACK, STATUS_AT_DATE)
+        NORMALS_IN_STACK, STATUS_AT_DATE, COLOROS_FULL_SIZE, COLOROS_FOOT_BLUR)
 
     private val defaults = linkedMapOf<String, Any>(
         ENABLED to false,
@@ -60,9 +80,12 @@ object MiniPlayerConfig {
         HIDE_AOD_SHORTCUTS to true,
         NOTIFICATION_MATERIAL to true,
         MEDIA_COLLAPSED_DEFAULT to false,
-        GROUP_NOTIFICATIONS_BY_APP to false,
+        GROUP_NOTIFICATIONS_BY_APP to true,
         NORMALS_IN_STACK to true,
         STYLE to STYLE_ROW,
+        PILL_STYLE to STYLE_HYPEROS,
+        COLOROS_FULL_SIZE to false,
+        COLOROS_FOOT_BLUR to true,
         NAV_KEEP_ON to false,
         STATUS_AT_DATE to true,
         FOD_LIFT to true,
@@ -92,6 +115,7 @@ object MiniPlayerConfig {
      */
     @JvmStatic fun normalizedJson(raw: String?): String {
         val input = runCatching { JSONObject(raw.orEmpty()) }.getOrDefault(JSONObject())
+        val migrated = input.optBoolean(GROUP_BY_APP_MIGRATED, false)
         val out = JSONObject()
         defaults.forEach { (key, fallback) ->
             out.put(key, if (key == HEIGHT_RADIUS) {
@@ -101,14 +125,19 @@ object MiniPlayerConfig {
             } else if (key == STYLE) {
                 runCatching { input.getInt(key) }.getOrDefault(STYLE_ROW)
                     .takeIf { it == STYLE_ROW || it == STYLE_STACK } ?: STYLE_ROW
+            } else if (key == PILL_STYLE) {
+                runCatching { input.getInt(key) }.getOrDefault(STYLE_HYPEROS)
+                    .takeIf { it in STYLE_HYPEROS..STYLE_HARMONY } ?: STYLE_HYPEROS
+            } else if (key == GROUP_NOTIFICATIONS_BY_APP) {
+                if (!migrated) true else runCatching { input.getBoolean(key) }.getOrDefault(true)
             } else if (key == ENABLED || key == ADAPTIVE_WIDTH ||
-                key == MEDIA_COLLAPSED_DEFAULT ||
-                key == GROUP_NOTIFICATIONS_BY_APP || key in switches) {
+                key == MEDIA_COLLAPSED_DEFAULT || key in switches) {
                 runCatching { input.getBoolean(key) }.getOrDefault(fallback)
             } else {
                 fallback
             })
         }
+        out.put(GROUP_BY_APP_MIGRATED, true)
         return out.toString()
     }
 
@@ -129,4 +158,17 @@ object MiniPlayerConfig {
     @JvmStatic fun visibleHeightDp(raw: String?): Float =
         MiniPlayerGeometry.heightDp(JSONObject(normalizedJson(raw))
             .getDouble(HEIGHT_RADIUS).toFloat())
+
+    @JvmStatic fun colorOs(config: JSONObject): Boolean =
+        config.optInt(PILL_STYLE, STYLE_HYPEROS) == STYLE_COLOROS
+
+    @JvmStatic fun fullSizeButtons(config: JSONObject): Boolean =
+        colorOs(config) && config.optBoolean(COLOROS_FULL_SIZE)
+
+    /** The pill's morph choreography for the saved config, read at the point a morph is made. */
+    internal fun pillMorphStyle(context: android.content.Context): PillMorphStyle {
+        val raw = fromPreferences(context.getSharedPreferences("hmc_mini",
+            android.content.Context.MODE_PRIVATE))
+        return PillMorphStyle.of(JSONObject(raw).optInt(PILL_STYLE, STYLE_HYPEROS))
+    }
 }

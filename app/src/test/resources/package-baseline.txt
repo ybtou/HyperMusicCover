@@ -5,6 +5,11 @@
 # The settings app's icon list, read by the lock screen islands.
 hook-imports-app island/LockIslands.kt -> app.AppsIcon
 
+# MainScreen is declared in MainActivity.kt (root package) by mistake of location, not intent:
+# it is the app's navigation host, which ui/nav has always imported. On main before this branch;
+# the baseline was simply missing the line.
+app-imports-hook ui/nav/AppNavHost.kt -> MainScreen
+
 # The app reads the islands' and the metro card's configuration through the hook side's own
 # classes; to go with the settings source moving to the app (stage 5).
 app-imports-hook app/MiniPlayerActivity.kt -> island.MiniPlayerConfig

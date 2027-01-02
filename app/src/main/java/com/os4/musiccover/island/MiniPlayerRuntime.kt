@@ -12,6 +12,7 @@ import com.os4.musiccover.Main
 import com.os4.musiccover.lyrics.TrackName
 import com.os4.musiccover.Gen
 import com.os4.musiccover.Xp
+import com.os4.musiccover.hyperlight.HyperLightBridge
 import com.os4.musiccover.immersive.ImmersiveHost
 import android.content.Context
 import android.content.SharedPreferences
@@ -110,10 +111,20 @@ object MiniPlayerRuntime {
 
     private fun syncNotificationGrouping(context: Context) {
         val config = JSONObject(configJson(context))
-        LockIslands.setNormalsInStack(config.optBoolean(MiniPlayerConfig.NORMALS_IN_STACK, true))
+        // Enhanced's nativeStack = NumState.available: the module drives the system NUMBER fold
+        // and hides its count, standing in as the stack island. normalsInStack stays true so
+        // ordinary notifications are never handed through the old release/recapture path.
+        val colorOs = MiniPlayerConfig.colorOs(config)
+        LockIslands.setColorOsStyle(colorOs)
+        val normalsInStack = config.optBoolean(MiniPlayerConfig.NORMALS_IN_STACK, true)
+        LockIslands.setNormalsInStack(normalsInStack)
+        // ColorOS groups by app through the module's islands whenever the switch is on: the
+        // native stack fold would otherwise collect every app into one stack island. The stacked
+        // layout keeps its old opt-in conditions.
+        val grouping = colorOs || (!normalsInStack &&
+            config.optInt(MiniPlayerConfig.STYLE) == MiniPlayerConfig.STYLE_STACK)
         LockIslands.setGroupByApp(config.optBoolean(MiniPlayerConfig.ENABLED) &&
-            !config.optBoolean(MiniPlayerConfig.NORMALS_IN_STACK, true) &&
-            config.optInt(MiniPlayerConfig.STYLE) == MiniPlayerConfig.STYLE_STACK &&
+            grouping &&
             config.optBoolean(MiniPlayerConfig.GROUP_NOTIFICATIONS_BY_APP))
     }
 
@@ -187,6 +198,10 @@ object MiniPlayerRuntime {
         }
         aodDimFrames = 0
         IslandMaterial.retire()
+        // HyperLight's observer and worker thread belong to this generation: stop them here so
+        // a hot reload leaves no stale client behind.
+        HyperLightBridge.stop()
+        hyperLightBlurBase.clear()
         aodDimDepth = -1f
         aodDimFlat = false
         // The AOD dressing belongs to the views that just went; left here it would hand the
@@ -246,6 +261,9 @@ object MiniPlayerRuntime {
 
     @JvmStatic fun install(classLoader: ClassLoader) {
         loader = classLoader
+        // HyperLight's read-only soft-glass snapshot; see HyperLightBridge. The reapply runs on
+        // the main thread (the client's listener posts there, and a settings After already is).
+        HyperLightBridge.setReapplier { reapplyHyperLight() }
         if (hooksInstalled) return
         hooksInstalled = true
         runCatching {
@@ -328,6 +346,8 @@ object MiniPlayerRuntime {
                 }
             }
         }.onFailure { Xp.w("MCMini: stacking bottom hook unavailable, cards may meet a lifted row: $it") }
+        runCatching { NativeNotificationMaterial.install(classLoader) }
+            .onFailure { Xp.w("MCMini: native notification material unavailable: $it") }
         MiniPlayerScene.install(classLoader)
         runCatching { installMaterial(classLoader) }.onFailure { Xp.w("MCMini: island material unavailable: $it") }
         runCatching { installAodDim(classLoader) }
@@ -749,6 +769,12 @@ object MiniPlayerRuntime {
         java.util.Collections.newSetFromMap(java.util.WeakHashMap())
     private val notificationDressedViews: MutableSet<ImageView> =
         java.util.Collections.newSetFromMap(java.util.WeakHashMap())
+    /**
+     * The OEM's glass blur radii (small, big) each pill's container was given by material(),
+     * kept so a HyperLight snapshot change can re-scale them from the raw values - the scaled
+     * radius is never fed back as a base (double percentages would compound).
+     */
+    private val hyperLightBlurBase = WeakHashMap<ImageView, IntArray>()
     // Views may never return. Neither this weak-key registry nor its listeners may retain them.
     // Gen's weak attach registration still removes live listeners when this generation retires.
     private val pendingAodRedress = WeakHashMap<ImageView, View.OnAttachStateChangeListener>()
@@ -898,20 +924,22 @@ object MiniPlayerRuntime {
             }
         }
         runCatching {
-            if (blurOpened) {
-                // The OEM's own frame, as its rows take it: the islands wear a row's material.
-                val colours = IntArray(6) { args[4 + it] as Int }
-                blendMethod?.invoke(null, ctx, view, false, colours, false)
-                val params = args[10] as? FloatArray
-                if (args[12] == true && params != null) glassMethod?.invoke(null, view, params)
-            } else {
-                val id = ctx.resources.getIdentifier("notification_media_fullaod_item_bg", "drawable",
-                    "com.android.systemui")
-                val bg = (if (id == 0) null else ctx.getDrawable(id)) as? GradientDrawable ?: return
-                bg.mutate()
-                bg.setColor(args[2] as Int)
-                view.background = bg
-                aodDimFlat = true
+            if (!HyperLightBridge.active()) {
+                if (blurOpened) {
+                    // The OEM's own frame, as its rows take it: the islands wear a row's material.
+                    val colours = IntArray(6) { args[4 + it] as Int }
+                    blendMethod?.invoke(null, ctx, view, false, colours, false)
+                    val params = args[10] as? FloatArray
+                    if (args[12] == true && params != null) glassMethod?.invoke(null, view, params)
+                } else {
+                    val id = ctx.resources.getIdentifier("notification_media_fullaod_item_bg", "drawable",
+                        "com.android.systemui")
+                    val bg = (if (id == 0) null else ctx.getDrawable(id)) as? GradientDrawable ?: return
+                    bg.mutate()
+                    bg.setColor(args[2] as Int)
+                    view.background = bg
+                    aodDimFlat = true
+                }
             }
         }
     }
@@ -968,6 +996,12 @@ object MiniPlayerRuntime {
             }
             if (view.isAttachedToWindow) {
                 if (!home) material(view, cl, view in notificationDressedViews)
+                // "home" leaves the view on the last dim frame (OEM glass). With the link on,
+                // put HyperLight's complete glass back; with it off, leave the OEM frame alone.
+                else if (HyperLightBridge.active()) {
+                    val raw = hyperLightBlurBase[view]
+                    if (raw != null) HyperLightBridge.applyCompleteGlass(view, raw[0], raw[1], 100)
+                }
             } else {
                 // Out of its window now, dimmed while it was in: dressed again when it comes
                 // back, or it came back dark on a lit screen with nothing left to undo it.
@@ -1274,6 +1308,46 @@ object MiniPlayerRuntime {
 
     private var routed: WeakReference<MiniPlayerView>? = null
 
+    private var stackDownY = Float.NaN
+
+    /** The last finger on the lock screen's list: -1 went up, 1 down, past the slop; 0 not yet. */
+    private var stackSwipe = 0
+    var stackGesture = 0L
+        private set
+
+    /**
+     * A swipe up the list, never a pull toward the fold however the stack's scroll moves under
+     * it (Enhanced's stackSwipedUp).
+     */
+    val stackSwipedUp get() = stackSwipe < 0
+
+    /**
+     * The finger has gone down the list. A touch catching the list still scrolling reads as the
+     * stack's drag at once, before it moves either way: that folded a list swiped up.
+     */
+    val stackPulledDown get() = stackSwipe > 0
+
+    /**
+     * How far the finger now on the lock screen has gone down since it touched; 0 with none on
+     * it. From routeTouch, which sees every touch: the stack takes none over the empty lock
+     * screen above its pile.
+     */
+    var lockPull = 0f
+        private set
+
+    private fun noteStackSwipe(ev: MotionEvent, stack: View) {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { stackDownY = ev.rawY; stackSwipe = 0; stackGesture++ }
+            MotionEvent.ACTION_MOVE -> {
+                if (stackDownY.isNaN()) stackDownY = ev.rawY
+                val dy = ev.rawY - stackDownY
+                val slop = android.view.ViewConfiguration.get(stack.context).scaledTouchSlop
+                if (dy < -slop) stackSwipe = -1 else if (dy > slop) stackSwipe = 1
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> stackDownY = Float.NaN
+        }
+    }
+
     /**
      * Hands a whole gesture that starts on the pill to the pill and to nothing else. The pill's
      * own requestDisallowInterceptTouchEvent could not stop swipe-to-unlock, which the keyguard
@@ -1281,6 +1355,9 @@ object MiniPlayerRuntime {
      */
     @JvmStatic fun routeTouch(ev: MotionEvent): Boolean { android.os.Trace.beginSection("MC t.route"); try {
         val action = ev.actionMasked
+        // Native hands-up can fold the list inside dispatch, before onScrollTouch returns.
+        stackForProbe()?.let { noteStackSwipe(ev, it) }
+        lockPull = if (action == MotionEvent.ACTION_MOVE) ev.rawY - routedY else 0f
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) releasePress()
         if (action == MotionEvent.ACTION_DOWN) {
             routedX = ev.rawX
@@ -2172,28 +2249,45 @@ object MiniPlayerRuntime {
                 res.getIdentifier(name, type, "com.android.systemui").also {
                     require(it != 0) { "no $type/$name" }
                 }
+            val hyperLightOn = HyperLightBridge.active()
+            val smallRaw = res.getDimensionPixelSize(id("dimen", "notification_glass_small_blur_max_radius"))
+            val bigRaw = res.getDimensionPixelSize(id("dimen", "notification_glass_big_blur_max_radius"))
+            // Kept for reapplyHyperLight / AOD settle: without the raw radii every snapshot or
+            // switch change silently skipped HyperLight, leaving the OEM recipe on the capsule.
+            hyperLightBlurBase[view] = intArrayOf(smallRaw, bigRaw)
             val util = Class.forName("com.android.systemui.statusbar.notification.utils.NotificationUtil",
                 false, classLoader)
-            (view.parent as? View)?.let { container -> run {
+            // With the HyperLight link ON, do not draw the module's own recorded glass recipe at
+            // all: that recipe plus HyperLight's parameters stacked two soft-glass layers on the
+            // same view, and the OEM AOD frame swapping to the HyperLight recipe was the dark-to-
+            // bright jump on wake. Only HyperLight's complete glass sequence is applied below.
+            if (!hyperLightOn) (view.parent as? View)?.let { container -> run {
                 // Blur mode 1, the notification container radius, and through the window.
                 util.getMethod("applyContainerViewBlur", Context::class.java, View::class.java,
                     Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
                     Boolean::class.javaPrimitiveType).invoke(null, ctx, container, 0, 0, false)
                 View::class.java.getMethod("setMiGlassBlurRadius", Int::class.javaPrimitiveType,
-                    Int::class.javaPrimitiveType).invoke(container,
-                    res.getDimensionPixelSize(id("dimen", "notification_glass_small_blur_max_radius")),
-                    res.getDimensionPixelSize(id("dimen", "notification_glass_big_blur_max_radius")))
+                    Int::class.javaPrimitiveType).invoke(container, smallRaw, bigRaw)
                 // No setMiBlurWinType here (#186). ElementSurfaceModel calls it on its own
                 // SurfaceControlViewHost window; the shade window keeps it for the window's
                 // whole life, and with it SurfaceFlinger drops the rounded corners of layers
                 // under the shade while ViewRootImpl sends an auxiliary transaction every frame.
                 if (notificationStyle) matchRowContainer(container)
             } }
-            val worn = IslandMaterial.replay(view, classLoader)
+            val worn = if (!hyperLightOn) IslandMaterial.replay(view, classLoader) else {
+                // Drop any earlier OEM recipe (background / drawable) first: applySystemGlass
+                // only sets the glass parameters and would otherwise stack on the old layer.
+                view.setImageDrawable(null)
+                view.background = null
+                HyperLightBridge.markExternalManaged(view)
+                HyperLightBridge.applyCompleteGlass(view, smallRaw, bigRaw, 100)
+                "hyperlight"
+            }
             dressedViews.add(view)
             noteDressing(view, worn, missed)
-            // Dressed in the AOD - a small island coming up there: dimmed as the rest are.
-            aodDimArgs?.let { run { dimView(view, it) } }
+            // Only the module's own recipe uses the OEM's per-frame AOD dim. With HyperLight on,
+            // HyperLight's glass is the single layer and must not be overwritten by OEM frames.
+            if (!hyperLightOn) aodDimArgs?.let { run { dimView(view, it) } }
         }.onFailure { error ->
             val cause = (error as? java.lang.reflect.InvocationTargetException)?.targetException ?: error
             if (!materialFailed) {
@@ -2204,6 +2298,39 @@ object MiniPlayerRuntime {
             view.setImageDrawable(GradientDrawable().apply { setColor(0x9E1F2324.toInt()) })
             matNoteLimited("dress") { "${matTag(view)} FAILED, plain fill: $cause" }
         }
+    }
+
+    /**
+     * HyperLight's snapshot or the link's switch moved (main thread): put the new writer's
+     * recipe on the live pills. Going ON applies HyperLight's complete glass sequence and marks
+     * the views external-managed; going OFF clears the tag and replays the module's OEM recipe.
+     */
+    private fun reapplyHyperLight() {
+        val live = dressedViews.toList()
+        if (live.isEmpty()) return
+        val on = HyperLightBridge.active()
+        for (v in live) {
+            runCatching {
+                if (on) applyHyperLight(v)
+                else {
+                    HyperLightBridge.clearManaged(v)
+                    material(v, loader ?: v.context.classLoader, notificationDressedViews.contains(v))
+                }
+            }.onFailure { Xp.log("MCMini: HyperLight re-dress failed: $it") }
+        }
+    }
+
+    /** One live pill against the current snapshot: HyperLight's complete glass sequence. */
+    private fun applyHyperLight(v: ImageView) {
+        // While an AOD run is on screen the OEM's per-frame arrays own the glass; the HyperLight
+        // glass goes back on when the run settles at the lock screen.
+        if (aodDimArgs != null) return
+        val raw = hyperLightBlurBase[v] ?: return
+        // A view dressed before the snapshot arrived still carries IslandMaterial's recipe.
+        v.setImageDrawable(null)
+        v.background = null
+        HyperLightBridge.markExternalManaged(v)
+        HyperLightBridge.applyCompleteGlass(v, raw[0], raw[1], 100)
     }
 
     // ---------------------------------------------------------------- the material log

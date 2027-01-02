@@ -151,6 +151,8 @@ sysui.ride_exit.notification
 sysui.ride_exit.top_activity
 sysui.screen.sleep
 sysui.screen.wake
+sysui.spread.blend_capture
+sysui.spread.material_bind
 sysui.shade.expansion
 sysui.shade.expansion_change
 sysui.shade.root_ctor

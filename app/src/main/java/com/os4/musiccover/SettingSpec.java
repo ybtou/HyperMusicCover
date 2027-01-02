@@ -191,4 +191,10 @@ public final class SettingSpec {
      * state file still keeps it as "card".
      */
     public static final SettingSpec PICKUP_CARD = bool("pickupcard", true);
+    /**
+     * The music pill's soft glass follows HyperLight's SFG API preset (read-only ContentProvider).
+     * Off by default: a new feature starts in nightly / opt-in. Needs HyperLight installed with
+     * its own soft glass switched on; without it nothing changes.
+     */
+    public static final SettingSpec HYPERLIGHT = bool("hlglass", false);
 }

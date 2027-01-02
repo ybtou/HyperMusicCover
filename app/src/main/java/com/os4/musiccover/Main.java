@@ -28,6 +28,7 @@ import com.os4.musiccover.fingerprint.InstallFingerprint;
 import com.os4.musiccover.hotreload.HotReload;
 import com.os4.musiccover.wallpaper.KeepDim;
 import com.os4.musiccover.Gen;
+import com.os4.musiccover.hyperlight.HyperLightBridge;
 
 import com.os4.musiccover.lyrics.LocalLyrics;
 import com.os4.musiccover.lyrics.LockLyrics;
@@ -1604,6 +1605,13 @@ public class Main extends XposedModule {
         }
         sReceiverRegistered = true;
         sAppCtx = ctx;
+        // HyperLight's read-only soft-glass snapshot (SFG API v1): started with the process so
+        // the music pill can follow its preset from memory, never by an IPC on a hot path.
+        try {
+            HyperLightBridge.start(ctx);
+        } catch (Throwable t) {
+            Xp.w(TAG + "HyperLight bridge start failed: " + t);
+        }
         // Before loadState: cardrect's sanity check reads the screen's height, and boot can run
         // before the clock container that used to be the only place it was measured.
         captureScreenSize(ctx);

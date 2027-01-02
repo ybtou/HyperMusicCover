@@ -252,6 +252,7 @@ object SettingsStore {
             fpAvoid = p.getInt(SettingSpec.FP_AVOID.key, state.fpAvoid),
             transit = p.getBoolean(SettingSpec.TRANSIT.key, state.transit),
             pickup = p.getBoolean(SettingSpec.PICKUP.key, state.pickup),
+            hyperLight = p.getBoolean(SettingSpec.HYPERLIGHT.key, state.hyperLight),
         )
     }
 
